@@ -1,4 +1,4 @@
-set shell := ["nu"]
+set shell := ["nu", "-c"]
 set script-interpreter := ["nu"]
 
 repo := "ghcr.io/nozzlegear/foxy-balance"
@@ -13,7 +13,7 @@ default:
     @just --list
 
 # Build the CLI as a self-contained trimmed single-file executable for the current platform.
-[script("nu")]
+[script]
 [group("cli")]
 build-cli:
     let rid = if $nu.os-info.arch == "aarch64" { "osx-arm64" } else { "osx-x64" }
@@ -38,15 +38,11 @@ generate image="ghcr.io/nozzlegear/foxy-balance:latest" output_dir="quadlet/outp
     pkl eval quadlet/pod.pkl -p 'appImageName={{image}}' -m {{output_dir}}
 
 # Build the app container image locally
+[script]
 [group("release")]
 build tag="latest" commit="":
     let commit = "{{ if commit != '' { commit } else {`git rev-parse head`} }}"
-    podman build \
-        -t "{{repo}}:{{tag}}" \
-        -t "{{repo}}:latest" \
-        --build-arg "RUN={{tag}}" \
-        --build-arg "COMMIT=$commit" \
-        .
+    podman build -t "{{repo}}:{{tag}}" -t "{{repo}}:latest" --build-arg "RUN={{tag}}" --build-arg $"COMMIT=($commit)" .
 
 # Print the manifest digest for a pushed image tag
 [script]
