@@ -2,14 +2,113 @@ namespace FoxyBalance.Server.Services
 
 open System
 open System.Globalization
+open System.Text.Json
 open System.Threading.Tasks
 open FoxyBalance.Database.Interfaces
 open FoxyBalance.Database.Models
 open FoxyBalance.Server.Models.ViewModels
 
+/// JSON DTO for a temporary (forecast-only) recurring transaction, as carried in the
+/// `tmp` query parameter. Shared by the web /forecast route and the API /api/v1/forecast
+/// endpoint so both decode the same payload shape. Property names are PascalCase to match
+/// the default System.Text.Json options used for (de)serialization.
+[<CLIMutable>]
+type TempRecurringTransactionDto =
+    { Name : string
+      Amount : decimal
+      Week : int option
+      Day : int option
+      Date : int option
+      IntervalCount : int option
+      IntervalUnit : string option
+      IntervalStart : string option   // yyyy-MM-dd; absent/unparseable → today
+      Type : string }   // "bill" | "income"
+
 type ForecastService(
     transactionDb: ITransactionDatabase,
     recurringTransactionDb: IRecurringTransactionDatabase) =
+
+    static member private jsonOptions = JsonSerializerOptions()
+
+    /// Deserialize the `tmp` query parameter into temp recurring transactions.
+    /// Unparseable JSON → empty list (existing behavior). Interval items without a
+    /// parseable start date are anchored at today.
+    static member deserializeTempItems (tmpJson : string) : TempRecurringTransaction list =
+        if System.String.IsNullOrWhiteSpace tmpJson then []
+        else
+            try
+                let dtos = JsonSerializer.Deserialize<TempRecurringTransactionDto list>(tmpJson, ForecastService.jsonOptions)
+                dtos
+                |> List.choose (fun d ->
+                    let tempType =
+                        match d.Type with
+                        | "income" -> RecurringTransactionType.Income
+                        | _ -> RecurringTransactionType.Bill
+                    match d.Week, d.Day, d.Date, d.IntervalCount, d.IntervalUnit with
+                    | Some w, Some day, _, _, _ ->
+                        Some { Name = d.Name; Amount = d.Amount
+                               Schedule = ScheduleType.ByWeekOfMonth
+                                   { WeekOfMonth = WeekOfMonth.FromInt w
+                                     DayOfWeek = enum<System.DayOfWeek> day }
+                               Type = tempType }
+                    | _, _, Some date, _, _ ->
+                        Some { Name = d.Name; Amount = d.Amount
+                               Schedule = ScheduleType.ByCalendarDate { Date = date; Apply = None }
+                               Type = tempType }
+                    | _, _, _, Some count, Some unit ->
+                        let u = match unit with | "week" -> IntervalUnit.Week | "month" -> IntervalUnit.Month | _ -> IntervalUnit.Day
+                        let startDate =
+                            match d.IntervalStart with
+                            | Some s ->
+                                match DateTimeOffset.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+                                | true, sd -> DateTimeOffset(sd.Year, sd.Month, sd.Day, 0, 0, 0, TimeSpan.Zero)
+                                | false, _ -> DateTimeOffset.UtcNow.Date
+                            | None -> DateTimeOffset.UtcNow.Date
+                        Some { Name = d.Name; Amount = d.Amount
+                               Schedule = ScheduleType.ByInterval { Count = count; Unit = u; StartDate = startDate }
+                               Type = tempType }
+                    | _ -> None)
+            with
+            | _ -> []
+
+    /// Serialize temp recurring transactions back into the `tmp` query parameter shape.
+    static member serializeTempItems (items : TempRecurringTransaction list) : string =
+        let dtos =
+            items
+            |> List.map (fun t ->
+                let typeStr = match t.Type with | RecurringTransactionType.Bill -> "bill" | RecurringTransactionType.Income -> "income"
+                match t.Schedule with
+                | ScheduleType.ByWeekOfMonth sched ->
+                    { Name = t.Name; Amount = t.Amount
+                      Week = Some (sched.WeekOfMonth.ToInt())
+                      Day = Some (int sched.DayOfWeek)
+                      Date = None
+                      IntervalCount = None; IntervalUnit = None; IntervalStart = None
+                      Type = typeStr }
+                | ScheduleType.ByCalendarDate sched ->
+                    { Name = t.Name; Amount = t.Amount
+                      Week = None; Day = None; Date = Some sched.Date
+                      IntervalCount = None; IntervalUnit = None; IntervalStart = None
+                      Type = typeStr }
+                | ScheduleType.ByInterval sched ->
+                    let u = match sched.Unit with | IntervalUnit.Day -> "day" | IntervalUnit.Week -> "week" | IntervalUnit.Month -> "month"
+                    { Name = t.Name; Amount = t.Amount
+                      Week = None; Day = None; Date = None
+                      IntervalCount = Some sched.Count; IntervalUnit = Some u
+                      IntervalStart = Some (Format.date sched.StartDate)
+                      Type = typeStr })
+        JsonSerializer.Serialize<TempRecurringTransactionDto list>(dtos, ForecastService.jsonOptions)
+
+    /// Fold income/bills totals from forecast rows (excludes status rows and toggled-off
+    /// rows). Shared by the web view and the API converter so both compute identical numbers.
+    static member summarize (rows : ForecastRow list) : decimal * decimal =
+        rows
+        |> List.filter (fun r -> r.Amount.IsSome && not r.IsToggledOff)
+        |> List.choose (fun r -> r.Amount)
+        |> List.fold (fun (income, bills) amt ->
+            if amt >= 0M then (income + amt, bills)
+            else (income, bills + abs amt)
+        ) (0M, 0M)
 
     /// Validate the date range query parameters. Pure function — no DB access.
     /// Returns Ok(StartDate, EndDate) or Error(errorMessage).
@@ -64,11 +163,14 @@ type ForecastService(
     /// Build the full forecast: backfill real transactions then project recurring ones.
     /// The `now` parameter defaults to UtcNow so tests can anchor it deterministically.
     /// `includedEventIds` when Some determines which events are toggled on (off = excluded from calc).
+    /// `excludedEventIds` when Some is a deny-list of event ids toggled off; the allow-list
+    /// wins when both are supplied.
     /// `overrideStartingBalance` when Some replaces the DB-computed starting balance.
     /// `temporaryRecurringTransactions` are forecast-only recurring bills never persisted to DB.
     member this.BuildForecastAsync(userId : UserId, startDate : DateTimeOffset, endDate : DateTimeOffset,
                                    ?now : DateTimeOffset,
                                    ?includedEventIds : Set<string>,
+                                   ?excludedEventIds : Set<string>,
                                    ?overrideStartingBalance : decimal,
                                    ?temporaryRecurringTransactions : TempRecurringTransaction list)
                                    : Task<ForecastViewModel> =
@@ -168,12 +270,14 @@ type ForecastService(
 
             // 5. Build rows and chart arrays by folding from starting balance.
             // Toggled-off events: balance unchanged (row shows carried balance), chart entry skipped.
+            // The allow-list (includedEventIds) wins when both toggle sets are supplied.
             let isToggledOff (eventId : string) (isTemporary : bool) =
                 if isTemporary then false
                 else
-                    match includedEventIds with
-                    | None -> false
-                    | Some ids -> not (ids.Contains eventId)
+                    match includedEventIds, excludedEventIds with
+                    | Some ids, _ -> not (ids.Contains eventId)
+                    | None, Some excluded -> excluded.Contains eventId
+                    | None, None -> false
 
             let rowsWithBalances =
                 allEvents
@@ -251,6 +355,26 @@ type ForecastService(
         (week : string) (day : string) (date : string)
         (typeStr : string)
         : Result<TempRecurringTransaction, string> =
+        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, None, None, None, None)
+
+    /// Variant of validateTempItem with interval parameters (only consulted when
+    /// `scheduleType` is "interval"). `intervalStart` is optional and defaults to `today`
+    /// (also when unparseable). `today` defaults to UtcNow so tests can anchor it.
+    /// (F# cannot overload curried methods, so this is a separate member name.)
+    static member validateTempItemWithInterval
+        (name : string) (amount : string) (scheduleType : string)
+        (week : string) (day : string) (date : string)
+        (typeStr : string)
+        (intervalCount : string option, intervalUnit : string option, intervalStart : string option, today : DateTimeOffset option)
+        : Result<TempRecurringTransaction, string> =
+        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, intervalCount, intervalUnit, intervalStart, today)
+
+    static member private validateTempItemCore
+        (name : string, amount : string, scheduleType : string,
+         week : string, day : string, date : string,
+         typeStr : string,
+         intervalCount : string option, intervalUnit : string option, intervalStart : string option, today : DateTimeOffset option)
+        : Result<TempRecurringTransaction, string> =
         let trimmedName = name.Trim()
         if System.String.IsNullOrEmpty trimmedName then
             Error "You must enter a name for this temporary recurring transaction."
@@ -289,5 +413,32 @@ type ForecastService(
                             Ok { Name = trimmedName; Amount = amt
                                  Schedule = ByCalendarDate { Date = dateVal; Apply = None }
                                  Type = tempType }
+                    | "interval" ->
+                        let todayDate = (defaultArg today DateTimeOffset.UtcNow).Date
+                        let countOk, countVal = System.Int32.TryParse (defaultArg intervalCount "")
+                        if not countOk || countVal < 1 then
+                            Error "Interval count must be a positive integer."
+                        else
+                            let unit =
+                                match defaultArg intervalUnit "" with
+                                | "day" -> Some IntervalUnit.Day
+                                | "week" -> Some IntervalUnit.Week
+                                | "month" -> Some IntervalUnit.Month
+                                | other -> None
+                            match unit with
+                            | None ->
+                                let unitStr = defaultArg intervalUnit ""
+                                Error $"Unrecognized interval unit {unitStr}. Use day, week, or month."
+                            | Some u ->
+                                let startDate =
+                                    match intervalStart with
+                                    | Some s when not (System.String.IsNullOrWhiteSpace s) ->
+                                        match DateTimeOffset.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+                                        | true, sd -> DateTimeOffset(sd.Year, sd.Month, sd.Day, 0, 0, 0, TimeSpan.Zero)
+                                        | false, _ -> todayDate
+                                    | _ -> todayDate
+                                Ok { Name = trimmedName; Amount = amt
+                                     Schedule = ByInterval { Count = countVal; Unit = u; StartDate = startDate }
+                                     Type = tempType }
                     | other ->
                         Error $"Unrecognized schedule type {other}."

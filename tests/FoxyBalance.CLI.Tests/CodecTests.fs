@@ -444,6 +444,125 @@ type CodecTests() =
         | Error e ->
             Assert.Fail($"Expected Ok, got Error: {e}")
 
+    // ---- ForecastDto ----
+
+    let sampleForecastDto : ForecastDto =
+        { StartDate = "2027-01-01"
+          EndDate = "2027-01-31"
+          StartingBalance = 1000.00m
+          IncomeTotal = 2500.00m
+          BillsTotal = 800.00m
+          ProjectedBalance = 2700.00m
+          Rows =
+            [ { Date = "2027-01-01"
+                Label = "Starting balance"
+                Description = ""
+                Amount = None
+                RunningBalance = 1000.00m
+                EventId = None
+                Excluded = false
+                Temporary = false }
+              { Date = "2027-01-15"
+                Label = "Income"
+                Description = "Paycheck"
+                Amount = Some 2500.00m
+                RunningBalance = 3500.00m
+                EventId = Some "r7-2027-01-15"
+                Excluded = false
+                Temporary = false }
+              { Date = "2027-01-20"
+                Label = "Bill"
+                Description = "Rent"
+                Amount = Some -800.00m
+                RunningBalance = 2700.00m
+                EventId = Some "r9-2027-01-20"
+                Excluded = true
+                Temporary = false } ]
+          Chart =
+            { Dates = [ "2027-01-01"; "2027-01-15"; "2027-01-31" ]
+              Balances = [ 1000.00m; 3500.00m; 2700.00m ] } }
+
+    [<Fact>]
+    let ``ForecastDto round-trips through encode/decode`` () =
+        let json = Codecs.serialize Codecs.forecastDtoEncoder sampleForecastDto
+        let result = Codecs.deserialize Codecs.forecastDtoDecoder json
+
+        %result.Should().Be(Ok sampleForecastDto)
+
+    [<Fact>]
+    let ``ForecastDto decodes from server HAL data JSON`` () =
+        let json = """{
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "startingBalance": 1000.00,
+            "incomeTotal": 2500.00,
+            "billsTotal": 800.00,
+            "projectedBalance": 2700.00,
+            "rows": [
+                {
+                    "date": "2027-01-01",
+                    "label": "Starting balance",
+                    "description": "",
+                    "amount": null,
+                    "runningBalance": 1000.00,
+                    "eventId": null,
+                    "excluded": false,
+                    "temporary": false
+                },
+                {
+                    "date": "2027-01-15",
+                    "label": "Income",
+                    "description": "Paycheck",
+                    "amount": 2500.00,
+                    "runningBalance": 3500.00,
+                    "eventId": "r7-2027-01-15",
+                    "excluded": false,
+                    "temporary": false
+                }
+            ],
+            "chart": {
+                "dates": ["2027-01-01", "2027-01-15"],
+                "balances": [1000.00, 3500.00]
+            }
+        }"""
+        let result = Codecs.deserialize Codecs.forecastDtoDecoder json
+
+        match result with
+        | Ok dto ->
+            %dto.StartDate.Should().Be("2027-01-01")
+            %dto.StartingBalance.Should().Be(1000.00m)
+            %dto.Rows.Length.Should().Be(2)
+            %dto.Rows.[0].Amount.Should().Be(None)
+            %dto.Rows.[0].EventId.Should().Be(None)
+            %dto.Rows.[1].Amount.Should().Be(Some 2500.00m)
+            %dto.Rows.[1].EventId.Should().Be(Some "r7-2027-01-15")
+            %dto.Chart.Dates.Should().Be([ "2027-01-01"; "2027-01-15" ])
+            %dto.Chart.Balances.Should().Be([ 1000.00m; 3500.00m ])
+        | Error e ->
+            Assert.Fail($"Expected Ok, got Error: {e}")
+
+    [<Fact>]
+    let ``TempRecurringTransactionItemDto encodes with PascalCase keys for the tmp param`` () =
+        let item : TempRecurringTransactionItemDto =
+            { Name = "Contract"
+              Amount = 2000.00m
+              Week = None
+              Day = None
+              Date = None
+              IntervalCount = Some 2
+              IntervalUnit = Some "week"
+              IntervalStart = Some "2027-01-01"
+              Type = "income" }
+        let json = Codecs.tempRecurringTransactionItemsJson [ item ]
+
+        %json.Should().Contain("\"Name\":\"Contract\"")
+        %json.Should().Contain("\"Amount\":2000.00")
+        %json.Should().Contain("\"IntervalCount\":2")
+        %json.Should().Contain("\"IntervalUnit\":\"week\"")
+        %json.Should().Contain("\"IntervalStart\":\"2027-01-01\"")
+        %json.Should().Contain("\"Type\":\"income\"")
+        %json.Should().NotContain("\"Week\"")
+
     // ---- Error cases ----
 
     [<Fact>]

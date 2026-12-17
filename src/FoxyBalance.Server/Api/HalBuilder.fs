@@ -105,3 +105,11 @@ module HalBuilder =
           Balance, link "/api/v1/balance"
           Transaction transactionId, link $"/api/v1/transactions/{transactionId}"
           Transactions, link "/api/v1/transactions" ]
+
+    /// Add links for the forecast resource; the self link echoes the request's query string
+    let forecastLinks (queryString: string) : (LinkRel * HalLink) list =
+        let qs = if System.String.IsNullOrEmpty queryString then "" else $"?{queryString}"
+        [ Self, link $"/api/v1/forecast{qs}"
+          Balance, link "/api/v1/balance"
+          Transactions, link "/api/v1/transactions"
+          RecurringTransactions, link "/api/v1/bills" ]

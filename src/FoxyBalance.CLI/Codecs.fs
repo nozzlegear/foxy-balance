@@ -1,6 +1,7 @@
 namespace FoxyBalance.CLI.Domain
 
 open System
+open System.Text.Json.Nodes
 open Thoth.Json.Core
 open FoxyBalance.CLI
 
@@ -153,6 +154,33 @@ module Codecs =
               TotalCount = get.Required.Field "totalCount" Decode.int
               SkippedCount = get.Required.Field "skippedCount" Decode.int })
 
+    let forecastRowDtoDecoder : Decoder<ForecastRowDto> =
+        Decode.object (fun get ->
+            { Date = get.Required.Field "date" Decode.string
+              Label = get.Required.Field "label" Decode.string
+              Description = get.Required.Field "description" Decode.string
+              Amount = get.Optional.Field "amount" Decode.decimal
+              RunningBalance = get.Required.Field "runningBalance" Decode.decimal
+              EventId = get.Optional.Field "eventId" Decode.string
+              Excluded = get.Required.Field "excluded" Decode.bool
+              Temporary = get.Required.Field "temporary" Decode.bool })
+
+    let forecastChartDtoDecoder : Decoder<ForecastChartDto> =
+        Decode.object (fun get ->
+            { Dates = get.Required.Field "dates" (Decode.list Decode.string)
+              Balances = get.Required.Field "balances" (Decode.list Decode.decimal) })
+
+    let forecastDtoDecoder : Decoder<ForecastDto> =
+        Decode.object (fun get ->
+            { StartDate = get.Required.Field "startDate" Decode.string
+              EndDate = get.Required.Field "endDate" Decode.string
+              StartingBalance = get.Required.Field "startingBalance" Decode.decimal
+              IncomeTotal = get.Required.Field "incomeTotal" Decode.decimal
+              BillsTotal = get.Required.Field "billsTotal" Decode.decimal
+              ProjectedBalance = get.Required.Field "projectedBalance" Decode.decimal
+              Rows = get.Required.Field "rows" (Decode.list forecastRowDtoDecoder)
+              Chart = get.Required.Field "chart" forecastChartDtoDecoder })
+
     // ---- DTO Encoders ----
 
     let tokenResponseEncoder (t: TokenResponse) : IEncodable =
@@ -240,6 +268,72 @@ module Codecs =
             "totalCount", Encode.int r.TotalCount
             "skippedCount", Encode.int r.SkippedCount
         ]
+
+    let forecastRowDtoEncoder (r: ForecastRowDto) : IEncodable =
+        Encode.object [
+            "date", Encode.string r.Date
+            "label", Encode.string r.Label
+            "description", Encode.string r.Description
+            match r.Amount with
+            | Some a -> "amount", Encode.decimal a
+            | None -> ()
+            "runningBalance", Encode.decimal r.RunningBalance
+            match r.EventId with
+            | Some id -> "eventId", Encode.string id
+            | None -> ()
+            "excluded", Encode.bool r.Excluded
+            "temporary", Encode.bool r.Temporary
+        ]
+
+    let forecastChartDtoEncoder (c: ForecastChartDto) : IEncodable =
+        Encode.object [
+            "dates", c.Dates |> List.map Encode.string |> Encode.list
+            "balances", c.Balances |> List.map Encode.decimal |> Encode.list
+        ]
+
+    let forecastDtoEncoder (f: ForecastDto) : IEncodable =
+        Encode.object [
+            "startDate", Encode.string f.StartDate
+            "endDate", Encode.string f.EndDate
+            "startingBalance", Encode.decimal f.StartingBalance
+            "incomeTotal", Encode.decimal f.IncomeTotal
+            "billsTotal", Encode.decimal f.BillsTotal
+            "projectedBalance", Encode.decimal f.ProjectedBalance
+            "rows", f.Rows |> List.map forecastRowDtoEncoder |> Encode.list
+            "chart", forecastChartDtoEncoder f.Chart
+        ]
+
+    /// Serialize `tmp` query parameter items to JSON. PascalCase keys match the server's
+    /// default System.Text.Json deserialization of TempRecurringTransactionDto, and Amount
+    /// is a raw JSON number (Thoth's Encode.decimal emits a string, which the server's
+    /// default options would fail to read into a decimal). Built with JsonNode (trim-safe).
+    let tempRecurringTransactionItemsJson (items: TempRecurringTransactionItemDto list) : string =
+        let arr = JsonArray()
+        for t in items do
+            let o = JsonObject()
+            o.["Name"] <- JsonValue.Create(t.Name)
+            o.["Amount"] <- JsonValue.Create(t.Amount)
+            match t.Week with
+            | Some w -> o.["Week"] <- JsonValue.Create(w)
+            | None -> ()
+            match t.Day with
+            | Some d -> o.["Day"] <- JsonValue.Create(d)
+            | None -> ()
+            match t.Date with
+            | Some d -> o.["Date"] <- JsonValue.Create(d)
+            | None -> ()
+            match t.IntervalCount with
+            | Some c -> o.["IntervalCount"] <- JsonValue.Create(c)
+            | None -> ()
+            match t.IntervalUnit with
+            | Some u -> o.["IntervalUnit"] <- JsonValue.Create(u)
+            | None -> ()
+            match t.IntervalStart with
+            | Some s -> o.["IntervalStart"] <- JsonValue.Create(s)
+            | None -> ()
+            o.["Type"] <- JsonValue.Create(t.Type)
+            arr.Add(o)
+        arr.ToJsonString()
 
     // ---- Request Encoders ----
 

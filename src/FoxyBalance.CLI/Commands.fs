@@ -20,6 +20,7 @@ let entry argv =
     rootCmd.Add(Transactions.buildCommand)
     rootCmd.Add(RecurringTransactions.buildCommand)
     rootCmd.Add(Match.buildCommand)
+    rootCmd.Add(Forecast.buildCommand)
 
     // Set help action for when no subcommand is provided
     rootCmd.SetAction(fun pr ->

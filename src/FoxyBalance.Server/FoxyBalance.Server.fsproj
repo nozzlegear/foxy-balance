@@ -43,6 +43,7 @@
     <Compile Include="Api\Routes\Transactions.fs" />
     <Compile Include="Api\Routes\RecurringBills.fs" />
     <Compile Include="Api\Routes\BillMatching.fs" />
+    <Compile Include="Api\Routes\Forecast.fs" />
     <Compile Include="Routes\Auth.fs" />
     <Compile Include="Routes\Balance.fs" />
     <Compile Include="Routes\Bills.fs" />

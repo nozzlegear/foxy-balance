@@ -54,6 +54,9 @@ let allRoutes : HttpHandler =
             PUT >=> routef "/transactions/%d" Api.Routes.Transactions.updateHandler
             DELETE >=> routef "/transactions/%d" Api.Routes.Transactions.deleteHandler
 
+            // Forecast endpoint
+            GET >=> route "/forecast" >=> Api.Routes.Forecast.getForecastHandler
+
             // Recurring transaction endpoints
             GET >=> route "/bills" >=> Api.Routes.RecurringTransactions.listHandler
             GET >=> route "/bills/match/suggestions" >=> Api.Routes.BillMatching.getSuggestionsHandler

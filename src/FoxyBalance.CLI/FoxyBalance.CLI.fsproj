@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AsciiChart.Sharp" />
     <PackageReference Include="Thoth.Json.Core" />
   </ItemGroup>
 
@@ -26,6 +27,7 @@
     <Compile Include="Commands/Transactions.fs" />
     <Compile Include="Commands/RecurringTransactions.fs" />
     <Compile Include="Commands/Match.fs" />
+    <Compile Include="Commands/Forecast.fs" />
     <Compile Include="Commands.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

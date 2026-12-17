@@ -439,6 +439,75 @@ module Formatters =
         printfn "  Total:    %d" result.TotalCount
         printLinks resource.Links
 
+    // ---- Forecast formatting ----
+
+    /// Terminal width, falling back to 80 when unavailable (e.g. output piped).
+    let private terminalWidth () =
+        try
+            let w = Console.WindowWidth
+            if w > 0 then w else 80
+        with _ -> 80
+
+    /// Bucket-average a series down to at most `maxPoints` points (preserves the overall shape).
+    let private downsample (maxPoints: int) (values: decimal list) : decimal list =
+        let n = List.length values
+        if n <= maxPoints || maxPoints <= 0 then values
+        else
+            let bucketSize = float n / float maxPoints
+            [ for i in 0 .. maxPoints - 1 ->
+                let startIdx = int (floor (float i * bucketSize))
+                let endIdx = min n (int (floor (float (i + 1) * bucketSize)))
+                let bucket = values |> List.skip startIdx |> List.truncate (endIdx - startIdx)
+                if List.isEmpty bucket then List.last values
+                else List.sum bucket / decimal (List.length bucket) ]
+
+    /// Render the forecast balance series as an ASCII line chart, downsampled to fit the terminal.
+    let private plotForecastChart (chart: ForecastChartDto) =
+        let width = terminalWidth ()
+        // AsciiChart renders ~2 chars per data point plus the y-axis label margin.
+        let maxPoints = max 10 ((width - 12) / 2)
+        let balances = downsample maxPoints chart.Balances
+        let series = balances |> List.map (fun b -> double b) |> Array.ofList
+        let opts = AsciiChart.Sharp.Options()
+        opts.Height <- System.Nullable 12
+        printfn "%s" (AsciiChart.Sharp.AsciiChart.Plot(series, opts))
+
+    /// Print a forecast with its HATEOAS links: summary block, ASCII chart, full event table.
+    let printForecastWithLinks (resource: HalResource<ForecastDto>) =
+        let f = resource.Data
+        printfn ""
+        printfn "Forecast %s to %s" f.StartDate f.EndDate
+        printfn "================"
+        printfn "  Starting balance:   %s" (formatCurrency f.StartingBalance)
+        printfn "  Income (in range):  %s" (formatCurrency f.IncomeTotal)
+        printfn "  Bills (in range):   %s" (formatCurrency f.BillsTotal)
+        printfn "  Projected %s: %s" f.EndDate (formatCurrency f.ProjectedBalance)
+        printfn ""
+        if not (List.isEmpty f.Chart.Balances) then
+            plotForecastChart f.Chart
+            printfn ""
+        let rows =
+            f.Rows
+            |> List.map (fun r ->
+                [ match r.EventId with
+                  | Some id -> id
+                  | None -> ""
+                  (match r.EventId with
+                   | None -> "—"
+                   | Some _ -> if r.Excluded then "no" else "yes")
+                  r.Date
+                  r.Label
+                  r.Description
+                  (match r.Amount with
+                   | Some a -> formatCurrency a
+                   | None -> "")
+                  formatCurrency r.RunningBalance ])
+        printTable
+            [ "Event ID"; "In Forecast"; "Date"; "Type"; "Description"; "Amount"; "Balance" ]
+            rows
+        printLinks resource.Links
+        printfn ""
+
 // ---- Exit codes ----
 
 module ExitCodes =

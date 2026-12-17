@@ -113,6 +113,47 @@ type ImportResultDto =
       TotalCount: int
       SkippedCount: int }
 
+[<CLIMutable>]
+type ForecastRowDto =
+    { Date: string               // yyyy-MM-dd
+      Label: string
+      Description: string
+      Amount: decimal option
+      RunningBalance: decimal
+      EventId: string option
+      Excluded: bool
+      Temporary: bool }
+
+[<CLIMutable>]
+type ForecastChartDto =
+    { Dates: string list
+      Balances: decimal list }
+
+[<CLIMutable>]
+type ForecastDto =
+    { StartDate: string          // yyyy-MM-dd
+      EndDate: string            // yyyy-MM-dd
+      StartingBalance: decimal
+      IncomeTotal: decimal
+      BillsTotal: decimal
+      ProjectedBalance: decimal
+      Rows: ForecastRowDto list
+      Chart: ForecastChartDto }
+
+/// Temporary recurring transaction item in the `tmp` query parameter JSON.
+/// PascalCase keys match the server's default System.Text.Json deserialization.
+[<CLIMutable>]
+type TempRecurringTransactionItemDto =
+    { Name: string
+      Amount: decimal
+      Week: int option
+      Day: int option
+      Date: int option
+      IntervalCount: int option
+      IntervalUnit: string option
+      IntervalStart: string option
+      Type: string }             // "bill" | "income"
+
 // ---- HAL Wrapper Types (for deserialization) ----
 
 type HalLink =

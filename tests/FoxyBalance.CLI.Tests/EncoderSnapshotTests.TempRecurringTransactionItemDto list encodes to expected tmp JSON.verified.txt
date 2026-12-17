@@ -1,0 +1,17 @@
+﻿[
+  {
+    Name: Gym,
+    Amount: 120.0,
+    Week: 2,
+    Day: 5,
+    Type: bill
+  },
+  {
+    Name: Contract,
+    Amount: 2000.0,
+    IntervalCount: 2,
+    IntervalUnit: week,
+    IntervalStart: 2027-01-01,
+    Type: income
+  }
+]

@@ -15,6 +15,7 @@
   <ItemGroup>
     <Compile Include="CodecTests.fs" />
     <Compile Include="EncoderSnapshotTests.fs" />
+    <Compile Include="ForecastCommandTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

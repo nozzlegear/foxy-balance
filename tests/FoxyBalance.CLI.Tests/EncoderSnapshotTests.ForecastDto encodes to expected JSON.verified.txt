@@ -1,0 +1,38 @@
+﻿{
+  startDate: 2027-01-01,
+  endDate: 2027-01-31,
+  startingBalance: 1000.00,
+  incomeTotal: 2500.00,
+  billsTotal: 800.00,
+  projectedBalance: 2700.00,
+  rows: [
+    {
+      date: 2027-01-01,
+      label: Starting balance,
+      description: ,
+      runningBalance: 1000.00,
+      excluded: false,
+      temporary: false
+    },
+    {
+      date: 2027-01-20,
+      label: Bill,
+      description: Rent,
+      amount: -800.00,
+      runningBalance: 2700.00,
+      eventId: r9-2027-01-20,
+      excluded: true,
+      temporary: false
+    }
+  ],
+  chart: {
+    dates: [
+      2027-01-01,
+      2027-01-20
+    ],
+    balances: [
+      1000.00,
+      2700.00
+    ]
+  }
+}

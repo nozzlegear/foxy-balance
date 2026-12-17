@@ -16,6 +16,33 @@ type ApiError =
     { Error: string
       Details: string list option }
 
+/// Display-ready forecast row for GET /api/v1/forecast
+type ForecastRowDto =
+    { Date: string               // yyyy-MM-dd
+      Label: string
+      Description: string
+      Amount: decimal option
+      RunningBalance: decimal
+      EventId: string option
+      Excluded: bool             // toggled off — balance carried, not counted
+      Temporary: bool }
+
+/// Chart series for GET /api/v1/forecast (dates and balances are aligned arrays)
+type ForecastChartDto =
+    { Dates: string list
+      Balances: decimal list }
+
+/// Display-ready forecast payload for GET /api/v1/forecast
+type ForecastDto =
+    { StartDate: string          // yyyy-MM-dd
+      EndDate: string            // yyyy-MM-dd
+      StartingBalance: decimal
+      IncomeTotal: decimal
+      BillsTotal: decimal
+      ProjectedBalance: decimal
+      Rows: ForecastRowDto list
+      Chart: ForecastChartDto }
+
 /// API Key display info (for web UI)
 type ApiKeyDisplayInfo =
     { Id: int64

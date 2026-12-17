@@ -2,6 +2,7 @@ namespace FoxyBalance.Server.Views
 
 open FoxyBalance.Database.Models
 open FoxyBalance.Server.Models.ViewModels
+open FoxyBalance.Server.Services
 open FoxyBalance.Server.Views.Components
 open Giraffe.ViewEngine
 module G = HtmlElements
@@ -207,6 +208,7 @@ module Forecast =
                     Form.SelectOption.Options [
                         {| Label = "By week of month"; Value = "week"; Selected = model.TempItemForm.ScheduleType = "week" |}
                         {| Label = "By calendar date"; Value = "date"; Selected = model.TempItemForm.ScheduleType = "date" |}
+                        {| Label = "By interval"; Value = "interval"; Selected = model.TempItemForm.ScheduleType = "interval" |}
                     ] ]
 
                 Form.Element.SelectBox [
@@ -241,6 +243,27 @@ module Forecast =
                     Form.Max 31M
                     Form.Value model.TempItemForm.Date ]
 
+                Form.Element.NumberInput [
+                    Form.LabelText "Interval count"
+                    Form.HtmlName "tmpIntervalCount"
+                    Form.Min 1M
+                    Form.Value model.TempItemForm.IntervalCount ]
+
+                Form.Element.SelectBox [
+                    Form.SelectOption.LabelText "Interval unit"
+                    Form.SelectOption.HtmlName "tmpIntervalUnit"
+                    Form.SelectOption.Value model.TempItemForm.IntervalUnit
+                    Form.SelectOption.Options [
+                        {| Label = "Day"; Value = "day"; Selected = model.TempItemForm.IntervalUnit = "day" |}
+                        {| Label = "Week"; Value = "week"; Selected = model.TempItemForm.IntervalUnit = "week" |}
+                        {| Label = "Month"; Value = "month"; Selected = model.TempItemForm.IntervalUnit = "month" |}
+                    ] ]
+
+                Form.Element.DateInput [
+                    Form.LabelText "Interval start date (optional, defaults to today)"
+                    Form.HtmlName "tmpIntervalStart"
+                    Form.Value model.TempItemForm.IntervalStart ]
+
                 Form.Element.MaybeError model.TempItemForm.Error
 
                 Form.Element.Raw [
@@ -263,15 +286,9 @@ module Forecast =
     let page (model : ForecastViewModel) : XmlNode =
         let title = "Forecast"
 
-        // Compute income/bills subtotals from event rows (exclude status rows + toggled-off rows).
-        let incomeTotal, billsTotal =
-            model.Rows
-            |> List.filter (fun r -> r.Amount.IsSome && not r.IsToggledOff)
-            |> List.choose (fun r -> r.Amount)
-            |> List.fold (fun (income, bills) amt ->
-                if amt >= 0M then (income + amt, bills)
-                else (income, bills + abs amt)
-            ) (0M, 0M)
+        // Compute income/bills subtotals from event rows (exclude status rows + toggled-off
+        // rows) via the shared summarize so the web page and the API can never disagree.
+        let incomeTotal, billsTotal = ForecastService.summarize model.Rows
 
         let projectedBalance =
             if List.isEmpty model.Rows then 0M

@@ -295,3 +295,65 @@ type EncoderSnapshotTests() =
         let! _ = self.VerifyJson(json)
         return ()
     }
+
+    // ---- Forecast encoders ----
+
+    [<Fact>]
+    member self.``ForecastDto encodes to expected JSON`` () = task {
+        let dto : ForecastDto =
+            { StartDate = "2027-01-01"
+              EndDate = "2027-01-31"
+              StartingBalance = 1000.00m
+              IncomeTotal = 2500.00m
+              BillsTotal = 800.00m
+              ProjectedBalance = 2700.00m
+              Rows =
+                [ { Date = "2027-01-01"
+                    Label = "Starting balance"
+                    Description = ""
+                    Amount = None
+                    RunningBalance = 1000.00m
+                    EventId = None
+                    Excluded = false
+                    Temporary = false }
+                  { Date = "2027-01-20"
+                    Label = "Bill"
+                    Description = "Rent"
+                    Amount = Some -800.00m
+                    RunningBalance = 2700.00m
+                    EventId = Some "r9-2027-01-20"
+                    Excluded = true
+                    Temporary = false } ]
+              Chart =
+                { Dates = [ "2027-01-01"; "2027-01-20" ]
+                  Balances = [ 1000.00m; 2700.00m ] } }
+        let json = Codecs.serialize Codecs.forecastDtoEncoder dto
+        let! _ = self.VerifyJson(json)
+        return ()
+    }
+
+    [<Fact>]
+    member self.``TempRecurringTransactionItemDto list encodes to expected tmp JSON`` () = task {
+        let items : TempRecurringTransactionItemDto list =
+            [ { Name = "Gym"
+                Amount = 120.00m
+                Week = Some 2
+                Day = Some 5
+                Date = None
+                IntervalCount = None
+                IntervalUnit = None
+                IntervalStart = None
+                Type = "bill" }
+              { Name = "Contract"
+                Amount = 2000.00m
+                Week = None
+                Day = None
+                Date = None
+                IntervalCount = Some 2
+                IntervalUnit = Some "week"
+                IntervalStart = Some "2027-01-01"
+                Type = "income" } ]
+        let json = Codecs.tempRecurringTransactionItemsJson items
+        let! _ = self.VerifyJson(json)
+        return ()
+    }

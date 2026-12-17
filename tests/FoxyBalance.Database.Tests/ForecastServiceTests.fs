@@ -641,3 +641,263 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let result = ForecastService.validateTempItem "Test" "100" "bogus" "" "" "" "bill"
         %result.Should().BeError()
         %result.Should().Be(Error "Unrecognized schedule type bogus.")
+
+    // ── excludedEventIds (deny-list) tests ──
+
+    [<Fact>]
+    member _.``BuildForecastAsync deny-list marks excluded events toggled off with carried balance``() =
+        task {
+            let! user = createUser ()
+            let now = DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)
+            let startDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero)
+            let endDate = DateTimeOffset(2026, 6, 30, 0, 0, 0, TimeSpan.Zero)
+
+            let! _creditBefore =
+                createTransaction user.Id "Salary" 100M (startDate.AddDays(-5.0)) Credit (Cleared (startDate.AddDays(-5.0)))
+            let expectedStartingBalance = 100M
+
+            let! bonus =
+                createTransaction user.Id "Bonus" 50M (startDate.AddDays(1.0)) Credit (Cleared (startDate.AddDays(1.0)))
+            let! bill = createCalendarDateBill user.Id "Rent" 800M 20
+
+            let bonusEventId = sprintf "t%i" bonus.Id
+            let rentEventId = sprintf "r%i-2026-06-20" bill.Id
+
+            // Deny-list: exclude the Bonus transaction only.
+            let! model =
+                service.BuildForecastAsync(user.Id, startDate, endDate, now,
+                                           excludedEventIds = Set [ bonusEventId ])
+
+            let bonusRow = model.Rows |> List.find (fun r -> r.Description = "Bonus")
+            %bonusRow.IsToggledOff.Should().Be(true)
+            %bonusRow.RunningBalance.Should().Be(expectedStartingBalance)
+
+            let rentRow = model.Rows |> List.find (fun r -> r.Description = "Rent")
+            %rentRow.IsToggledOff.Should().Be(false)
+            %rentRow.RunningBalance.Should().Be(expectedStartingBalance - 800M)
+
+            // Projected balance excludes the Bonus.
+            let lastRow = model.Rows |> List.last
+            %lastRow.RunningBalance.Should().Be(expectedStartingBalance - 800M)
+
+            // Chart has no entry for the excluded event's date.
+            %model.ChartDates.Should().NotContain("2026-06-11")
+
+            // Excluding the recurring occurrence works too (per-occurrence id).
+            let! model2 =
+                service.BuildForecastAsync(user.Id, startDate, endDate, now,
+                                           excludedEventIds = Set [ rentEventId ])
+            let rentRow2 = model2.Rows |> List.find (fun r -> r.Description = "Rent")
+            %rentRow2.IsToggledOff.Should().Be(true)
+            let bonusRow2 = model2.Rows |> List.find (fun r -> r.Description = "Bonus")
+            %bonusRow2.IsToggledOff.Should().Be(false)
+            %bonusRow2.RunningBalance.Should().Be(expectedStartingBalance + 50M)
+        }
+
+    [<Fact>]
+    member _.``BuildForecastAsync allow-list wins when both toggle sets are supplied``() =
+        task {
+            let! user = createUser ()
+            let now = DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)
+            let startDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero)
+            let endDate = DateTimeOffset(2026, 6, 30, 0, 0, 0, TimeSpan.Zero)
+
+            let! _creditBefore =
+                createTransaction user.Id "Salary" 100M (startDate.AddDays(-5.0)) Credit (Cleared (startDate.AddDays(-5.0)))
+            let! bonus =
+                createTransaction user.Id "Bonus" 50M (startDate.AddDays(1.0)) Credit (Cleared (startDate.AddDays(1.0)))
+
+            let bonusEventId = sprintf "t%i" bonus.Id
+
+            // Both supplied: allow-list contains Bonus, deny-list also contains Bonus.
+            // Allow-list wins → Bonus stays on.
+            let! model =
+                service.BuildForecastAsync(user.Id, startDate, endDate, now,
+                                           includedEventIds = Set [ bonusEventId ],
+                                           excludedEventIds = Set [ bonusEventId ])
+
+            let bonusRow = model.Rows |> List.find (fun r -> r.Description = "Bonus")
+            %bonusRow.IsToggledOff.Should().Be(false)
+            %bonusRow.RunningBalance.Should().Be(150M)
+        }
+
+    // ── validateTempItemWithInterval tests (pure, no DB) ──
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval accepts valid interval item with start``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Contract" "2000" "interval" "" "" "" "income"
+                (Some "2", Some "week", Some "2027-01-01", Some today)
+        match result with
+        | Ok item ->
+            %item.Name.Should().Be("Contract")
+            %item.Amount.Should().Be(2000M)
+            %item.Type.Should().Be(RecurringTransactionType.Income)
+            match item.Schedule with
+            | ScheduleType.ByInterval sched ->
+                %sched.Count.Should().Be(2)
+                %sched.Unit.Should().Be(IntervalUnit.Week)
+                %sched.StartDate.Should().Be(DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            | _ -> failwith "Expected ByInterval"
+        | Error e -> failwith $"Expected Ok, got Error: {e}"
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval defaults start to today when absent``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
+                (Some "1", Some "day", None, Some today)
+        match result with
+        | Ok item ->
+            match item.Schedule with
+            | ScheduleType.ByInterval sched ->
+                %sched.StartDate.Should().Be(today.Date)
+            | _ -> failwith "Expected ByInterval"
+        | Error e -> failwith $"Expected Ok, got Error: {e}"
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval falls back to today when start is unparseable``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
+                (Some "3", Some "month", Some "not-a-date", Some today)
+        match result with
+        | Ok item ->
+            match item.Schedule with
+            | ScheduleType.ByInterval sched ->
+                %sched.StartDate.Should().Be(today.Date)
+                %sched.Unit.Should().Be(IntervalUnit.Month)
+            | _ -> failwith "Expected ByInterval"
+        | Error e -> failwith $"Expected Ok, got Error: {e}"
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects non-positive interval count``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
+                (Some "0", Some "day", None, Some today)
+        %result.Should().Be(Error "Interval count must be a positive integer.")
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects unparseable interval count``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
+                (Some "abc", Some "day", None, Some today)
+        %result.Should().Be(Error "Interval count must be a positive integer.")
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects unrecognized interval unit``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
+                (Some "2", Some "year", None, Some today)
+        %result.Should().BeError()
+        match result with
+        | Error msg -> %msg.Should().Contain("Unrecognized interval unit year")
+        | Ok _ -> failwith "Expected Error"
+
+    [<Fact>]
+    member _.``BuildForecastAsync projects interval temp items anchored at their start date``() =
+        task {
+            let! user = createUser ()
+            let now = DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)
+            let startDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero)
+            let endDate = DateTimeOffset(2026, 6, 30, 0, 0, 0, TimeSpan.Zero)
+
+            let! _creditBefore =
+                createTransaction user.Id "Salary" 100M (startDate.AddDays(-5.0)) Credit (Cleared (startDate.AddDays(-5.0)))
+            let startingBalance = 100M
+
+            // Every 10 days anchored at Jun 10 → occurrences Jun 10, 20, 30 in range,
+            // but temp items only render occurrences after today (Jun 15) → Jun 20, Jun 30.
+            let tempItems : TempRecurringTransaction list =
+                [ { Name = "Interval temp"; Amount = 10M
+                    Schedule = ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero) }
+                    Type = RecurringTransactionType.Bill } ]
+
+            let! model =
+                service.BuildForecastAsync(user.Id, startDate, endDate, now,
+                                           temporaryRecurringTransactions = tempItems)
+
+            let tempRows = model.Rows |> List.filter (fun r -> r.Description = "Interval temp")
+            %tempRows.Length.Should().Be(2)
+            %(tempRows |> List.map (fun r -> r.Date.Date)).Should().Be(
+                [ DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero).Date
+                  DateTimeOffset(2026, 6, 30, 0, 0, 0, TimeSpan.Zero).Date ])
+            tempRows |> List.iter (fun r ->
+                %r.IsTemporary.Should().Be(true)
+                %r.Amount.Should().Be(Some -10M))
+            // Final balance = 100 - 10 - 10 = 80.
+            let lastRow = model.Rows |> List.last
+            %lastRow.RunningBalance.Should().Be(startingBalance - 20M)
+        }
+
+    // ── shared codec + summarize tests (pure, no DB) ──
+
+    [<Fact>]
+    member _.``serializeTempItems and deserializeTempItems round-trip all schedule kinds``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let items : TempRecurringTransaction list =
+            [ { Name = "Week bill"; Amount = 100M
+                Schedule = ScheduleType.ByWeekOfMonth { WeekOfMonth = SecondWeek; DayOfWeek = System.DayOfWeek.Friday }
+                Type = RecurringTransactionType.Bill }
+              { Name = "Date income"; Amount = 50M
+                Schedule = ScheduleType.ByCalendarDate { Date = 15; Apply = None }
+                Type = RecurringTransactionType.Income }
+              { Name = "Interval bill"; Amount = 10M
+                Schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Week; StartDate = DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero) }
+                Type = RecurringTransactionType.Bill } ]
+
+        let json = ForecastService.serializeTempItems items
+        let roundTripped = ForecastService.deserializeTempItems json
+
+        %roundTripped.Length.Should().Be(3)
+        match roundTripped.[0].Schedule with
+        | ScheduleType.ByWeekOfMonth s ->
+            %s.WeekOfMonth.Should().Be(SecondWeek)
+            %s.DayOfWeek.Should().Be(System.DayOfWeek.Friday)
+        | _ -> failwith "Expected ByWeekOfMonth"
+        match roundTripped.[1].Schedule with
+        | ScheduleType.ByCalendarDate s -> %s.Date.Should().Be(15)
+        | _ -> failwith "Expected ByCalendarDate"
+        match roundTripped.[2].Schedule with
+        | ScheduleType.ByInterval s ->
+            %s.Count.Should().Be(2)
+            %s.Unit.Should().Be(IntervalUnit.Week)
+            %s.StartDate.Should().Be(DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero))
+        | _ -> failwith "Expected ByInterval"
+        %roundTripped.[1].Type.Should().Be(RecurringTransactionType.Income)
+        ignore today
+
+    [<Fact>]
+    member _.``deserializeTempItems anchors interval items without start at today``() =
+        let json = """[{"Name":"X","Amount":10,"IntervalCount":1,"IntervalUnit":"day","Type":"bill"}]"""
+        let items = ForecastService.deserializeTempItems json
+        %items.Length.Should().Be(1)
+        match items.Head.Schedule with
+        | ScheduleType.ByInterval s ->
+            %s.StartDate.Date.Should().Be(DateTimeOffset.UtcNow.Date)
+        | _ -> failwith "Expected ByInterval"
+
+    [<Fact>]
+    member _.``deserializeTempItems returns empty list for unparseable JSON``() =
+        %(ForecastService.deserializeTempItems "not json").Should().Be([])
+        %(ForecastService.deserializeTempItems "").Should().Be([])
+
+    [<Fact>]
+    member _.``summarize folds income and bills totals excluding toggled-off rows``() =
+        let rows : ForecastRow list =
+            [ { Date = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero); Label = "Starting balance"; Description = ""
+                Amount = None; RunningBalance = 100M; EventId = None; IsToggledOff = false; IsTemporary = false }
+              { Date = DateTimeOffset(2026, 6, 11, 0, 0, 0, TimeSpan.Zero); Label = "Income"; Description = "Pay"
+                Amount = Some 500M; RunningBalance = 600M; EventId = Some "t1"; IsToggledOff = false; IsTemporary = false }
+              { Date = DateTimeOffset(2026, 6, 12, 0, 0, 0, TimeSpan.Zero); Label = "Bill"; Description = "Rent"
+                Amount = Some -800M; RunningBalance = -200M; EventId = Some "r2-2026-06-12"; IsToggledOff = true; IsTemporary = false }
+              { Date = DateTimeOffset(2026, 6, 13, 0, 0, 0, TimeSpan.Zero); Label = "Bill"; Description = "Gym"
+                Amount = Some -50M; RunningBalance = -250M; EventId = Some "x0-2026-06-13"; IsToggledOff = false; IsTemporary = true } ]
+
+        let income, bills = ForecastService.summarize rows
+        %income.Should().Be(500M)
+        %bills.Should().Be(50M)

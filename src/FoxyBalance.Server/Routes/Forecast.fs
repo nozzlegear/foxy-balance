@@ -1,6 +1,5 @@
 namespace FoxyBalance.Server.Routes
 open System
-open System.Text.Json
 open Giraffe
 open FoxyBalance.Server
 open FoxyBalance.Database.Models
@@ -12,76 +11,11 @@ module Views = FoxyBalance.Server.Views.Forecast
 
 module Forecast =
 
-    [<CLIMutable>]
-    type TempRecurringTransactionDto =
-        { Name : string
-          Amount : decimal
-          Week : int option
-          Day : int option
-          Date : int option
-          IntervalCount : int option
-          IntervalUnit : string option
-          Type : string }   // "bill" | "income"
-
-    let private jsonOptions = JsonSerializerOptions()
-
     let private deserializeTempItems (tmpJson : string) : TempRecurringTransaction list =
-        if System.String.IsNullOrWhiteSpace tmpJson then []
-        else
-            try
-                let dtos = JsonSerializer.Deserialize<TempRecurringTransactionDto list>(tmpJson, jsonOptions)
-                dtos
-                |> List.choose (fun d ->
-                    let tempType =
-                        match d.Type with
-                        | "income" -> RecurringTransactionType.Income
-                        | _ -> RecurringTransactionType.Bill
-                    match d.Week, d.Day, d.Date, d.IntervalCount, d.IntervalUnit with
-                    | Some w, Some day, _, _, _ ->
-                        Some { Name = d.Name; Amount = d.Amount
-                               Schedule = ScheduleType.ByWeekOfMonth
-                                   { WeekOfMonth = WeekOfMonth.FromInt w
-                                     DayOfWeek = enum<System.DayOfWeek> day }
-                               Type = tempType }
-                    | _, _, Some date, _, _ ->
-                        Some { Name = d.Name; Amount = d.Amount
-                               Schedule = ScheduleType.ByCalendarDate { Date = date; Apply = None }
-                               Type = tempType }
-                    | _, _, _, Some count, Some unit ->
-                        let u = match unit with | "week" -> IntervalUnit.Week | "month" -> IntervalUnit.Month | _ -> IntervalUnit.Day
-                        Some { Name = d.Name; Amount = d.Amount
-                               // Temp items have no persisted start date; anchor them at today.
-                               Schedule = ScheduleType.ByInterval { Count = count; Unit = u; StartDate = DateTimeOffset.UtcNow.Date }
-                               Type = tempType }
-                    | _ -> None)
-            with
-            | _ -> []
+        ForecastService.deserializeTempItems tmpJson
 
     let private serializeTempItems (items : TempRecurringTransaction list) : string =
-        let dtos =
-            items
-            |> List.map (fun t ->
-                let typeStr = match t.Type with | RecurringTransactionType.Bill -> "bill" | RecurringTransactionType.Income -> "income"
-                match t.Schedule with
-                | ScheduleType.ByWeekOfMonth sched ->
-                    { Name = t.Name; Amount = t.Amount
-                      Week = Some (sched.WeekOfMonth.ToInt())
-                      Day = Some (int sched.DayOfWeek)
-                      Date = None
-                      IntervalCount = None; IntervalUnit = None
-                      Type = typeStr }
-                | ScheduleType.ByCalendarDate sched ->
-                    { Name = t.Name; Amount = t.Amount
-                      Week = None; Day = None; Date = Some sched.Date
-                      IntervalCount = None; IntervalUnit = None
-                      Type = typeStr }
-                | ScheduleType.ByInterval sched ->
-                    let u = match sched.Unit with | IntervalUnit.Day -> "day" | IntervalUnit.Week -> "week" | IntervalUnit.Month -> "month"
-                    { Name = t.Name; Amount = t.Amount
-                      Week = None; Day = None; Date = None
-                      IntervalCount = Some sched.Count; IntervalUnit = Some u
-                      Type = typeStr })
-        JsonSerializer.Serialize<TempRecurringTransactionDto list>(dtos, jsonOptions)
+        ForecastService.serializeTempItems items
 
     let private canonicalUrl (startDate : string) (endDate : string) (toggled : bool) (txnValues : string list) (overrideBalance : string) (tmpJson : string) : string =
         let parts = System.Collections.Generic.List<string>()
@@ -196,9 +130,13 @@ module Forecast =
                         let tmpWeek = ctx.TryGetQueryStringValue "tmpWeek" |> Option.defaultValue "1"
                         let tmpDay = ctx.TryGetQueryStringValue "tmpDay" |> Option.defaultValue "0"
                         let tmpDate = ctx.TryGetQueryStringValue "tmpDate" |> Option.defaultValue "1"
+                        let tmpIntervalCount = ctx.TryGetQueryStringValue "tmpIntervalCount" |> Option.defaultValue "1"
+                        let tmpIntervalUnit = ctx.TryGetQueryStringValue "tmpIntervalUnit" |> Option.defaultValue "day"
+                        let tmpIntervalStart = ctx.TryGetQueryStringValue "tmpIntervalStart" |> Option.defaultValue ""
                         let tmpType = ctx.TryGetQueryStringValue "tmpType" |> Option.defaultValue "bill"
 
-                        match ForecastService.validateTempItem tmpName tmpAmount tmpScheduleType tmpWeek tmpDay tmpDate tmpType with
+                        match ForecastService.validateTempItemWithInterval tmpName tmpAmount tmpScheduleType tmpWeek tmpDay tmpDate tmpType
+                                (Some tmpIntervalCount, Some tmpIntervalUnit, Some tmpIntervalStart, None) with
                         | Ok item ->
                             let updated = tmpItems @ [item]
                             let newTmpJson = serializeTempItems updated
@@ -220,6 +158,9 @@ module Forecast =
                                   Week = tmpWeek
                                   Day = tmpDay
                                   Date = tmpDate
+                                  IntervalCount = tmpIntervalCount
+                                  IntervalUnit = tmpIntervalUnit
+                                  IntervalStart = tmpIntervalStart
                                   Type = tmpType }
                             let decoratedModel =
                                 { model with

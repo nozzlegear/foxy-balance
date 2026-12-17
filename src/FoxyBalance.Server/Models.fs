@@ -585,15 +585,20 @@ module ViewModels =
         { Error : string option
           Name : string
           Amount : string
-          ScheduleType : string   // "week" | "date"
+          ScheduleType : string   // "week" | "date" | "interval"
           Week : string
           Day : string
           Date : string
+          IntervalCount : string
+          IntervalUnit : string  // "day" | "week" | "month"
+          IntervalStart : string  // yyyy-MM-dd, optional (defaults to today)
           Type : string }           // "bill" | "income"
         with
         static member Empty =
             { Error = None; Name = ""; Amount = ""; ScheduleType = "week"
-              Week = "1"; Day = "0"; Date = "1"; Type = "bill" }
+              Week = "1"; Day = "0"; Date = "1"
+              IntervalCount = "1"; IntervalUnit = "day"; IntervalStart = ""
+              Type = "bill" }
 
     type ForecastRow =
         { Date : DateTimeOffset
