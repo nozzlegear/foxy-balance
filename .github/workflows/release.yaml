@@ -37,6 +37,11 @@ jobs:
       with:
         tool: just@1.46.0
 
+    - name: Setup nushell
+      uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3.30
+      with:
+        version: 0.108.0
+
     - name: Build container image
       id: build_image
       run: just build "${{ github.run_number }}" "${{ github.sha }}"
@@ -72,6 +77,11 @@ jobs:
       uses: taiki-e/install-action@f176c07a0a40cbfdd08ee9aa8bf1655701d11e69 # v2.67.25
       with:
         tool: just@1.46.0
+
+    - name: Setup nushell
+      uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3.30
+      with:
+        version: 0.108.0
 
     - name: Setup SOPS
       uses: nhedger/setup-sops@187c90dbb4e28c3225263886266a5b92baa7e5a1 # v2.1.1

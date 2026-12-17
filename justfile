@@ -1,5 +1,5 @@
-set shell := ["pwsh", "-c"]
-set script-interpreter := ["pwsh", "-c"]
+set shell := ["nu"]
+set script-interpreter := ["nu"]
 
 repo := "ghcr.io/nozzlegear/foxy-balance"
 controlSocket := "/tmp/ssh-control-foxy-balance"
@@ -13,34 +13,34 @@ default:
     @just --list
 
 # Build the CLI as a self-contained trimmed single-file executable for the current platform.
-[script]
+[script("nu")]
 [group("cli")]
 build-cli:
-    $rid = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "osx-arm64" } else { "osx-x64" }
+    let rid = if $nu.os-info.arch == "aarch64" { "osx-arm64" } else { "osx-x64" }
     dotnet publish src/FoxyBalance.CLI/FoxyBalance.CLI.fsproj -c Release -r $rid -o ./publish
-    Write-Output "Built publish/foxy-balance"
+    print "Built publish/foxy-balance"
 
 # Install the built CLI to ~/.local/bin (must be in PATH).
 [script]
 [group("cli")]
 install-cli:
-    $dest = "$HOME/.local/bin"
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Copy-Item ./publish/foxy-balance "$dest/fb" -Force
-    Write-Output "Installed to $dest/fb"
+    let dest = $"($env.HOME)/.local/bin"
+    mkdir $dest
+    cp ./publish/foxy-balance $"($dest)/fb"
+    print $"Installed to ($dest)/fb"
 
 # Generate quadlet unit files from pod.pkl.
 # Outputs to `output_dir` (default: quadlet/output); override for CI: just generate <image> /tmp/quadlets
 [script]
 [group("release")]
 generate image="ghcr.io/nozzlegear/foxy-balance:latest" output_dir="quadlet/output":
-    New-Item -ItemType Directory -Force -Path "{{output_dir}}" | Out-Null
-    pkl eval quadlet/pod.pkl -p 'appImageName={{image}}' -m "{{output_dir}}"
+    mkdir {{output_dir}}
+    pkl eval quadlet/pod.pkl -p 'appImageName={{image}}' -m {{output_dir}}
 
 # Build the app container image locally
 [group("release")]
 build tag="latest" commit="":
-    $commit = "{{ if commit != '' { commit } else {`git rev-parse head`} }}"
+    let commit = "{{ if commit != '' { commit } else {`git rev-parse head`} }}"
     podman build \
         -t "{{repo}}:{{tag}}" \
         -t "{{repo}}:latest" \
@@ -52,15 +52,17 @@ build tag="latest" commit="":
 [script]
 [group("release")]
 get-digest tag="latest":
-    $tmp = [System.IO.Path]::GetTempFileName()
-    try {
-        skopeo inspect --raw "docker://{{repo}}:{{tag}}" | Set-Content -NoNewLine $tmp
-        skopeo manifest-digest $tmp
-        $exitCode = $LASTEXITCODE
-    } finally {
-        Remove-Item $tmp -ErrorAction SilentlyContinue
+    let tmp = (mktemp)
+    let inspect = (skopeo inspect --raw $"docker://{{repo}}:{{tag}}" | complete)
+    if $inspect.exit_code != 0 {
+        rm -f $tmp
+        exit $inspect.exit_code
     }
-    if ($exitCode -ne 0) { exit $exitCode }
+    $inspect.stdout | save -rf $tmp
+    let result = (skopeo manifest-digest $tmp | complete)
+    rm -f $tmp
+    if $result.exit_code != 0 { exit $result.exit_code }
+    print $result.stdout
 
 # Decrypt secrets.json and update Podman secrets on the SSH host if they have changed.
 [group("release")]
@@ -80,10 +82,11 @@ _deploy-decrypted-secrets host decryptedSecretsFile: &&_cleanup-ssh
     echo -n "$secretContent" | jq -r '.Postgres.Username' | ssh {{ssh_opts}} "{{host}}" podman secret create --replace foxybalance_pg_username -
     echo -n "$secretContent" | jq -r '.Postgres.Password' | ssh {{ssh_opts}} "{{host}}" podman secret create --replace foxybalance_pg_password -
 
-[script("pwsh")]
+[script]
+[group("release")]
 _cleanup-ssh:
-    ssh -O exit -o "ControlPath={{controlSocket}}" $sshTarget 2>$null
-    Remove-Item {{controlSocket}} -ErrorAction SilentlyContinue
+    try { ssh -O exit -o $"ControlPath={{controlSocket}}" "" }
+    rm -f {{controlSocket}}
 
 # Deploy quadlet files and Caddyfile to the host using Ansible.
 # Usage: just deploy-ansible HOST USER QUADLET_DIR
