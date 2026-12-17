@@ -230,7 +230,9 @@ module Formatters =
         printfn "  Type:            %s" (recurringTypeLabel b.Type)
         printfn "  Schedule:        %s" (scheduleLabel b)
         printfn "  Active:          %s" (if b.Active then "yes" else "no")
-        printfn "  Created:         %s" (formatDate b.DateCreated)
+        match b.DateCreated with
+        | Some d -> printfn "  Created:         %s" (formatDate d)
+        | None -> ()
         match b.LastAppliedDate with
         | Some d -> printfn "  Last Applied:    %s" (formatDate d)
         | None -> ()
@@ -349,7 +351,9 @@ module Formatters =
         printfn "  Week of Month:   %s" (weekLabel b.WeekOfMonth)
         printfn "  Day of Week:     %s" (dayOfWeekLabel b.DayOfWeek)
         printfn "  Active:          %s" (if b.Active then "yes" else "no")
-        printfn "  Created:         %s" (formatDate b.DateCreated)
+        match b.DateCreated with
+        | Some d -> printfn "  Created:         %s" (formatDate d)
+        | None -> ()
         match b.LastAppliedDate with
         | Some d -> printfn "  Last Applied:    %s" (formatDate d)
         | None -> ()

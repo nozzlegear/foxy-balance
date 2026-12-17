@@ -86,7 +86,7 @@ type RecurringTransactionDto =
       ByIntervalCount: int option  // N (when ScheduleType = "interval")
       ByIntervalUnit: string option // "day" | "week" | "month" | null
       ByIntervalStartDate: DateTimeOffset option // when ScheduleType = "interval"
-      DateCreated: DateTimeOffset
+      DateCreated: DateTimeOffset option  // absent in partial payloads, e.g. match suggestions
       LastAppliedDate: DateTimeOffset option
       Active: bool
       Type: string }

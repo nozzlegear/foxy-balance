@@ -126,7 +126,7 @@ module Codecs =
               ByIntervalCount = get.Optional.Field "byIntervalCount" Decode.int
               ByIntervalUnit = get.Optional.Field "byIntervalUnit" Decode.string
               ByIntervalStartDate = get.Optional.Field "byIntervalStartDate" Decode.datetimeOffset
-              DateCreated = get.Required.Field "dateCreated" Decode.datetimeOffset
+              DateCreated = get.Optional.Field "dateCreated" Decode.datetimeOffset
               LastAppliedDate = get.Optional.Field "lastAppliedDate" Decode.datetimeOffset
               Active = get.Required.Field "active" Decode.bool
               Type = get.Optional.Field "type" Decode.string |> Option.defaultValue "bill" })
@@ -206,7 +206,9 @@ module Codecs =
             match b.ByIntervalStartDate with
             | Some d -> "byIntervalStartDate", Encode.datetimeOffset d
             | None -> ()
-            "dateCreated", Encode.datetimeOffset b.DateCreated
+            match b.DateCreated with
+            | Some d -> "dateCreated", Encode.datetimeOffset d
+            | None -> ()
             match b.LastAppliedDate with
             | Some d -> "lastAppliedDate", Encode.datetimeOffset d
             | None -> ()
