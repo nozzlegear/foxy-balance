@@ -162,6 +162,20 @@ module Formatters =
         | "income" -> "Income"
         | other -> other
 
+    /// True when an interval recurring transaction's inclusive end date has passed (it is
+    /// "ended"). Non-interval transactions never end; the Active flag is independent of this.
+    let private isEnded (b: RecurringTransactionDto) : bool =
+        match b.ByIntervalEndDate with
+        | Some e -> e.Date < DateTimeOffset.UtcNow.Date
+        | None -> false
+
+    /// Derived display status: an ended RT wins over active/paused (the end date is a hard
+    /// expiry), mirroring the web list's Active/Paused/Ended status.
+    let private statusLabel (b: RecurringTransactionDto) : string =
+        if isEnded b then "ended"
+        elif b.Active then "active"
+        else "paused"
+
     /// Human-readable schedule description for a recurring transaction DTO.
     /// Week: "1st week, Monday". Date: "Day 15 of month" (with apply policy if present).
     /// Interval: "Every 2 weeks, next occurrence Nov 26, 2026".
@@ -195,11 +209,15 @@ module Formatters =
             let count = b.ByIntervalCount |> Option.defaultValue 1
             let unit = b.ByIntervalUnit |> Option.defaultValue "day"
             let every = if count = 1 then sprintf "Every %s" unit else sprintf "Every %d %ss" count unit
+            let untilStr =
+                match b.ByIntervalEndDate with
+                | Some e -> sprintf ", until %s" (e.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture))
+                | None -> ""
             match b.ByIntervalStartDate with
             | Some startDate ->
                 let next = nextIntervalOccurrence startDate count unit b.LastAppliedDate
-                sprintf "%s, next occurrence %s" every (next.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture))
-            | None -> every
+                sprintf "%s, next occurrence %s%s" every (next.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)) untilStr
+            | None -> every + untilStr
         | _ ->
             sprintf "%s week, %s" (weekLabel b.WeekOfMonth) (dayOfWeekLabel b.DayOfWeek)
 
@@ -215,10 +233,11 @@ module Formatters =
                       formatCurrency b.Amount
                       recurringTypeLabel b.Type
                       scheduleLabel b
-                      if b.Active then "yes" else "no" ])
+                      formatDateOption b.ByIntervalEndDate
+                      statusLabel b ])
 
             printTable
-                [ "ID"; "Name"; "Amount"; "Type"; "Schedule"; "Active" ]
+                [ "ID"; "Name"; "Amount"; "Type"; "Schedule"; "End Date"; "Status" ]
                 rows
 
     let printRecurringTransaction (b: RecurringTransactionDto) =
@@ -229,7 +248,8 @@ module Formatters =
         printfn "  Amount:          %s" (formatCurrency b.Amount)
         printfn "  Type:            %s" (recurringTypeLabel b.Type)
         printfn "  Schedule:        %s" (scheduleLabel b)
-        printfn "  Active:          %s" (if b.Active then "yes" else "no")
+        printfn "  End Date:        %s" (formatDateOption b.ByIntervalEndDate)
+        printfn "  Status:          %s" (statusLabel b)
         match b.DateCreated with
         | Some d -> printfn "  Created:         %s" (formatDate d)
         | None -> ()
@@ -350,7 +370,8 @@ module Formatters =
         printfn "  Type:            %s" (recurringTypeLabel b.Type)
         printfn "  Week of Month:   %s" (weekLabel b.WeekOfMonth)
         printfn "  Day of Week:     %s" (dayOfWeekLabel b.DayOfWeek)
-        printfn "  Active:          %s" (if b.Active then "yes" else "no")
+        printfn "  End Date:        %s" (formatDateOption b.ByIntervalEndDate)
+        printfn "  Status:          %s" (statusLabel b)
         match b.DateCreated with
         | Some d -> printfn "  Created:         %s" (formatDate d)
         | None -> ()
@@ -380,11 +401,12 @@ module Formatters =
                       recurringTypeLabel b.Type
                       weekLabel b.WeekOfMonth
                       dayOfWeekLabel b.DayOfWeek
-                      if b.Active then "yes" else "no"
+                      formatDateOption b.ByIntervalEndDate
+                      statusLabel b
                       selfHref ])
 
             printTable
-                [ "ID"; "Name"; "Amount"; "Type"; "Week"; "Day"; "Active"; "Link" ]
+                [ "ID"; "Name"; "Amount"; "Type"; "Week"; "Day"; "End Date"; "Status"; "Link" ]
                 rows
 
     /// Print balance with its HATEOAS links.

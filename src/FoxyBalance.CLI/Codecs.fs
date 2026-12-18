@@ -127,6 +127,7 @@ module Codecs =
               ByIntervalCount = get.Optional.Field "byIntervalCount" Decode.int
               ByIntervalUnit = get.Optional.Field "byIntervalUnit" Decode.string
               ByIntervalStartDate = get.Optional.Field "byIntervalStartDate" Decode.datetimeOffset
+              ByIntervalEndDate = get.Optional.Field "byIntervalEndDate" Decode.datetimeOffset
               DateCreated = get.Optional.Field "dateCreated" Decode.datetimeOffset
               LastAppliedDate = get.Optional.Field "lastAppliedDate" Decode.datetimeOffset
               Active = get.Required.Field "active" Decode.bool
@@ -234,6 +235,9 @@ module Codecs =
             match b.ByIntervalStartDate with
             | Some d -> "byIntervalStartDate", Encode.datetimeOffset d
             | None -> ()
+            match b.ByIntervalEndDate with
+            | Some d -> "byIntervalEndDate", Encode.datetimeOffset d
+            | None -> ()
             match b.DateCreated with
             | Some d -> "dateCreated", Encode.datetimeOffset d
             | None -> ()
@@ -331,6 +335,9 @@ module Codecs =
             match t.IntervalStart with
             | Some s -> o.["IntervalStart"] <- JsonValue.Create(s)
             | None -> ()
+            match t.IntervalEnd with
+            | Some s -> o.["IntervalEnd"] <- JsonValue.Create(s)
+            | None -> ()
             o.["Type"] <- JsonValue.Create(t.Type)
             arr.Add(o)
         arr.ToJsonString()
@@ -385,6 +392,9 @@ module Codecs =
             | _ -> ()
             match r.ByIntervalStartDate with
             | Some d when not (System.String.IsNullOrWhiteSpace d) -> "byIntervalStartDate", Encode.string d
+            | _ -> ()
+            match r.ByIntervalEndDate with
+            | Some d when not (System.String.IsNullOrWhiteSpace d) -> "byIntervalEndDate", Encode.string d
             | _ -> ()
             match r.Type with
             | Some t -> "type", Encode.string t

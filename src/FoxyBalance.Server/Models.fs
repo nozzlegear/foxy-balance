@@ -214,9 +214,14 @@ module RequestModels =
           ByIntervalCount : string option
           ByIntervalUnit : string option
           ByIntervalStartDate : string option // yyyy-MM-dd, required when ScheduleType = "interval"
+          ByIntervalEndDate : string option   // yyyy-MM-dd, optional inclusive end when ScheduleType = "interval"
           Type : string option }
         with
-        static member Validate model : Result<PartialRecurringTransaction, string> =
+        /// Validate an edit request. `existingEndDate` is the stored interval end date (None when
+        /// the RT has none or is not an interval); `today` anchors the "end date must be in the
+        /// future" rule, which only fires when the end date is newly set or changed — a stored end
+        /// date that has since passed is a valid "ended" state and is preserved on unrelated edits.
+        static member Validate (model : EditRecurringTransactionRequest) (existingEndDate : DateTimeOffset option) (today : DateTimeOffset) : Result<PartialRecurringTransaction, string> =
             let validateName name =
                 if String.isEmpty name then
                     Error "You must enter a name for this recurring transaction."
@@ -299,11 +304,39 @@ module RequestModels =
                                 | true, sd ->
                                     let startDate = System.DateTimeOffset(sd.Year, sd.Month, sd.Day, 0, 0, 0, System.TimeSpan.Zero)
                                     let unitLower = unitStr.ToLowerInvariant()
-                                    match unitLower with
-                                    | "day" -> Ok (ScheduleType.ByInterval { Count = count; Unit = IntervalUnit.Day; StartDate = startDate })
-                                    | "week" -> Ok (ScheduleType.ByInterval { Count = count; Unit = IntervalUnit.Week; StartDate = startDate })
-                                    | "month" -> Ok (ScheduleType.ByInterval { Count = count; Unit = IntervalUnit.Month; StartDate = startDate })
-                                    | other -> Error (sprintf "Unrecognized interval unit '%s'. Use 'day', 'week', or 'month'." other)
+                                    let unitResult =
+                                        match unitLower with
+                                        | "day" -> Ok IntervalUnit.Day
+                                        | "week" -> Ok IntervalUnit.Week
+                                        | "month" -> Ok IntervalUnit.Month
+                                        | other -> Error (sprintf "Unrecognized interval unit '%s'. Use 'day', 'week', or 'month'." other)
+                                    match unitResult with
+                                    | Error e -> Error e
+                                    | Ok unit ->
+                                        // Optional inclusive end date. When provided it must parse,
+                                        // be strictly after the start date, and — when newly set or
+                                        // changed — be in the future. An unchanged stored end date
+                                        // (even a past one) is preserved.
+                                        match model.ByIntervalEndDate with
+                                        | Some endStr when not (System.String.IsNullOrWhiteSpace endStr) ->
+                                            match System.DateTimeOffset.TryParseExact(endStr, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None) with
+                                            | false, _ ->
+                                                Error "Interval end date must be a valid date (yyyy-MM-dd)."
+                                            | true, ed ->
+                                                let endDate = System.DateTimeOffset(ed.Year, ed.Month, ed.Day, 0, 0, 0, System.TimeSpan.Zero)
+                                                if endDate.Date <= startDate.Date then
+                                                    Error "Interval end date must be after the start date."
+                                                else
+                                                    let isChanged =
+                                                        match existingEndDate with
+                                                        | None -> true
+                                                        | Some existing -> existing.Date <> endDate.Date
+                                                    if isChanged && endDate.Date < today.Date then
+                                                        Error "Interval end date must be in the future."
+                                                    else
+                                                        Ok (ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = startDate; EndDate = Some endDate })
+                                        | _ ->
+                                            Ok (ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = startDate; EndDate = None })
                             | _ ->
                                 Error "You must specify an interval start date (yyyy-MM-dd) for an interval schedule."
                 | other ->
@@ -517,6 +550,7 @@ module ViewModels =
           ByIntervalCount : string
           ByIntervalUnit : string
           ByIntervalStartDate : string // yyyy-MM-dd (when ScheduleType = "interval")
+          ByIntervalEndDate : string   // yyyy-MM-dd (when ScheduleType = "interval"); "" = no end date
           Type : string }
         with
         static member Default =
@@ -531,19 +565,21 @@ module ViewModels =
               ByIntervalCount = ""
               ByIntervalUnit = ""
               ByIntervalStartDate = ""
+              ByIntervalEndDate = ""
               Type = "bill" }
 
         static member FromExistingTransaction (t: RecurringTransaction) =
-            let scheduleType, weekOfMonth, dayOfWeek, dayOfMonth, applyDate, byIntervalCount, byIntervalUnit, byIntervalStartDate =
+            let scheduleType, weekOfMonth, dayOfWeek, dayOfMonth, applyDate, byIntervalCount, byIntervalUnit, byIntervalStartDate, byIntervalEndDate =
                 match t.Schedule with
                 | ScheduleType.ByWeekOfMonth sched ->
-                    ("week", sched.WeekOfMonth.ToInt(), int sched.DayOfWeek, 1, "", "", "", "")
+                    ("week", sched.WeekOfMonth.ToInt(), int sched.DayOfWeek, 1, "", "", "", "", "")
                 | ScheduleType.ByCalendarDate sched ->
                     let apply = sched.Apply |> Option.map (fun a -> a.ToDbString()) |> Option.defaultValue ""
-                    ("date", 1, 0, sched.Date, apply, "", "", "")
+                    ("date", 1, 0, sched.Date, apply, "", "", "", "")
                 | ScheduleType.ByInterval sched ->
                     let unitStr = match sched.Unit with | IntervalUnit.Day -> "day" | IntervalUnit.Week -> "week" | IntervalUnit.Month -> "month"
-                    ("interval", 1, 0, 1, "", string sched.Count, unitStr, Format.date sched.StartDate)
+                    let endDateStr = sched.EndDate |> Option.map Format.date |> Option.defaultValue ""
+                    ("interval", 1, 0, 1, "", string sched.Count, unitStr, Format.date sched.StartDate, endDateStr)
             { Error = None
               Name = t.Name
               Amount = string t.Amount
@@ -555,6 +591,7 @@ module ViewModels =
               ByIntervalCount = byIntervalCount
               ByIntervalUnit = byIntervalUnit
               ByIntervalStartDate = byIntervalStartDate
+              ByIntervalEndDate = byIntervalEndDate
               Type = match t.Type with | RecurringTransactionType.Bill -> "bill" | RecurringTransactionType.Income -> "income" }
 
     type BillViewModel =
@@ -592,12 +629,14 @@ module ViewModels =
           IntervalCount : string
           IntervalUnit : string  // "day" | "week" | "month"
           IntervalStart : string  // yyyy-MM-dd, optional (defaults to today)
+          IntervalEnd : string    // yyyy-MM-dd, optional inclusive end date (interval schedules only)
           Type : string }           // "bill" | "income"
         with
         static member Empty =
             { Error = None; Name = ""; Amount = ""; ScheduleType = "week"
               Week = "1"; Day = "0"; Date = "1"
               IntervalCount = "1"; IntervalUnit = "day"; IntervalStart = ""
+              IntervalEnd = ""
               Type = "bill" }
 
     type ForecastRow =

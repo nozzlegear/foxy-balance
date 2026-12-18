@@ -14,6 +14,8 @@
 
   <ItemGroup>
     <Compile Include="ApiMatchRequestTests.fs" />
+    <Compile Include="RecurringTransactionValidationTests.fs" />
+    <Compile Include="BillViewsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

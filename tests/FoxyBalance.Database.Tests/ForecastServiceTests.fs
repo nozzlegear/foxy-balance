@@ -544,7 +544,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
             let partial: PartialRecurringTransaction =
                 { Name = "Interval Bill"
                   Amount = 10M
-                  Schedule = ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero) }
+                  Schedule = ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero); EndDate = None }
                   Type = RecurringTransactionType.Bill }
             let! bill = recurringTransactionDatabase.CreateAsync(user.Id, partial)
 
@@ -728,7 +728,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Contract" "2000" "interval" "" "" "" "income"
-                (Some "2", Some "week", Some "2027-01-01", Some today)
+                (Some "2", Some "week", Some "2027-01-01", None, Some today)
         match result with
         | Ok item ->
             %item.Name.Should().Be("Contract")
@@ -747,7 +747,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
-                (Some "1", Some "day", None, Some today)
+                (Some "1", Some "day", None, None, Some today)
         match result with
         | Ok item ->
             match item.Schedule with
@@ -761,7 +761,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
-                (Some "3", Some "month", Some "not-a-date", Some today)
+                (Some "3", Some "month", Some "not-a-date", None, Some today)
         match result with
         | Ok item ->
             match item.Schedule with
@@ -776,7 +776,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
-                (Some "0", Some "day", None, Some today)
+                (Some "0", Some "day", None, None, Some today)
         %result.Should().Be(Error "Interval count must be a positive integer.")
 
     [<Fact>]
@@ -784,7 +784,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
-                (Some "abc", Some "day", None, Some today)
+                (Some "abc", Some "day", None, None, Some today)
         %result.Should().Be(Error "Interval count must be a positive integer.")
 
     [<Fact>]
@@ -792,11 +792,49 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
         let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
         let result =
             ForecastService.validateTempItemWithInterval "Gym" "120" "interval" "" "" "" "bill"
-                (Some "2", Some "year", None, Some today)
+                (Some "2", Some "year", None, None, Some today)
         %result.Should().BeError()
         match result with
         | Error msg -> %msg.Should().Contain("Unrecognized interval unit year")
         | Ok _ -> failwith "Expected Error"
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval accepts an end date after the start date``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Rent" "100" "interval" "" "" "" "bill"
+                (Some "1", Some "month", Some "2026-07-01", Some "2026-12-01", Some today)
+        match result with
+        | Ok item ->
+            match item.Schedule with
+            | ScheduleType.ByInterval sched ->
+                %sched.EndDate.Should().Be(Some (DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)))
+            | _ -> failwith "Expected ByInterval"
+        | Error e -> failwith $"Expected Ok, got Error: {e}"
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects an end date before the start date``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Rent" "100" "interval" "" "" "" "bill"
+                (Some "1", Some "month", Some "2026-07-01", Some "2026-06-30", Some today)
+        %result.Should().Be(Error "Interval end date must be after the start date.")
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects an end date equal to the start date``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Rent" "100" "interval" "" "" "" "bill"
+                (Some "1", Some "month", Some "2026-07-01", Some "2026-07-01", Some today)
+        %result.Should().Be(Error "Interval end date must be after the start date.")
+
+    [<Fact>]
+    member _.``validateTempItemWithInterval rejects an unparseable end date``() =
+        let today = DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero)
+        let result =
+            ForecastService.validateTempItemWithInterval "Rent" "100" "interval" "" "" "" "bill"
+                (Some "1", Some "month", Some "2026-07-01", Some "nope", Some today)
+        %result.Should().Be(Error "Interval end date must be a valid date (yyyy-MM-dd).")
 
     [<Fact>]
     member _.``BuildForecastAsync projects interval temp items anchored at their start date``() =
@@ -814,7 +852,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
             // but temp items only render occurrences after today (Jun 15) → Jun 20, Jun 30.
             let tempItems : TempRecurringTransaction list =
                 [ { Name = "Interval temp"; Amount = 10M
-                    Schedule = ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero) }
+                    Schedule = ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero); EndDate = None }
                     Type = RecurringTransactionType.Bill } ]
 
             let! model =
@@ -847,7 +885,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
                 Schedule = ScheduleType.ByCalendarDate { Date = 15; Apply = None }
                 Type = RecurringTransactionType.Income }
               { Name = "Interval bill"; Amount = 10M
-                Schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Week; StartDate = DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero) }
+                Schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Week; StartDate = DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero); EndDate = Some (DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero)) }
                 Type = RecurringTransactionType.Bill } ]
 
         let json = ForecastService.serializeTempItems items
@@ -867,6 +905,7 @@ type ForecastServiceTests(fixture: DbContainerFixture) =
             %s.Count.Should().Be(2)
             %s.Unit.Should().Be(IntervalUnit.Week)
             %s.StartDate.Should().Be(DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            %s.EndDate.Should().Be(Some (DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero)))
         | _ -> failwith "Expected ByInterval"
         %roundTripped.[1].Type.Should().Be(RecurringTransactionType.Income)
         ignore today

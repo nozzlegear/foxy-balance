@@ -743,6 +743,9 @@ type ApiBillTests(fixture: ApiTestFixture) =
     let userDatabase: IUserDatabase =
         UserDatabase(TestApiDatabaseOptions(fixture.ConnectionString))
 
+    let recurringTransactionDatabase: IRecurringTransactionDatabase =
+        RecurringTransactionDatabase(TestApiDatabaseOptions(fixture.ConnectionString))
+
     let apiKeyService =
         let apiKeyDb: IApiKeyDatabase =
             ApiKeyDatabase(TestApiDatabaseOptions(fixture.ConnectionString))
@@ -947,6 +950,166 @@ type ApiBillTests(fixture: ApiTestFixture) =
 
             let! body = toggleResponse.Content.ReadAsStringAsync()
             %body.Should().Contain("false").And.Subject // active should be false
+        }
+
+    [<Fact>]
+    member _.``POST /api/v1/bills should create an interval bill with an end date``() =
+        task {
+            let! user = createTestUser ()
+            let! accessToken = getAccessToken user.Id
+
+            let startDate = DateTimeOffset.UtcNow.AddDays(1.0).ToString("yyyy-MM-dd")
+            let endDate = DateTimeOffset.UtcNow.AddDays(60.0).ToString("yyyy-MM-dd")
+            let newBill =
+                {| Name = "Interval Bill"
+                   Amount = "100"
+                   ScheduleType = "interval"
+                   ByIntervalCount = "2"
+                   ByIntervalUnit = "week"
+                   ByIntervalStartDate = startDate
+                   ByIntervalEndDate = endDate |}
+
+            let! response = ApiTestHelpers.postJsonWithAuth client "/api/v1/bills" newBill accessToken
+
+            %response.StatusCode.Should().Be(HttpStatusCode.Created)
+            let! body = response.Content.ReadAsStringAsync()
+            %body.Should().Contain($"\"byIntervalEndDate\":\"{endDate}\"")
+        }
+
+    [<Fact>]
+    member _.``POST /api/v1/bills should reject a past interval end date``() =
+        task {
+            let! user = createTestUser ()
+            let! accessToken = getAccessToken user.Id
+
+            let newBill =
+                {| Name = "Past End Bill"
+                   Amount = "100"
+                   ScheduleType = "interval"
+                   ByIntervalCount = "1"
+                   ByIntervalUnit = "month"
+                   ByIntervalStartDate = DateTimeOffset.UtcNow.AddDays(-30.0).ToString("yyyy-MM-dd")
+                   ByIntervalEndDate = DateTimeOffset.UtcNow.AddDays(-1.0).ToString("yyyy-MM-dd") |}
+
+            let! response = ApiTestHelpers.postJsonWithAuth client "/api/v1/bills" newBill accessToken
+
+            %response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity)
+            let! body = response.Content.ReadAsStringAsync()
+            %body.Should().Contain("Interval end date must be in the future.")
+        }
+
+    [<Fact>]
+    member _.``POST /api/v1/bills/:id/toggle-active should refuse an ended interval bill``() =
+        task {
+            let! user = createTestUser ()
+            let! accessToken = getAccessToken user.Id
+
+            let now = DateTimeOffset.UtcNow
+            let partial: PartialRecurringTransaction =
+                { Name = "Ended Bill"
+                  Amount = 100M
+                  Schedule = ScheduleType.ByInterval
+                                { Count = 1; Unit = IntervalUnit.Day
+                                  StartDate = now.AddDays(-10.0)
+                                  EndDate = Some (now.AddDays(-1.0)) }
+                  Type = RecurringTransactionType.Bill }
+            let! created = recurringTransactionDatabase.CreateAsync(user.Id, partial)
+
+            let! toggleResponse =
+                ApiTestHelpers.postJsonWithAuth client $"/api/v1/bills/{created.Id}/toggle-active" {| |} accessToken
+
+            %toggleResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest)
+            let! body = toggleResponse.Content.ReadAsStringAsync()
+            %body.Should().Contain("has ended")
+
+            // The active flag is left untouched by expiry.
+            let! stillThere = recurringTransactionDatabase.GetAsync(user.Id, created.Id)
+            %stillThere.Value.Active.Should().BeTrue()
+        }
+
+    [<Fact>]
+    member _.``PUT /api/v1/bills/:id should reactivate an ended interval bill and skip missed occurrences``() =
+        task {
+            let! user = createTestUser ()
+            let! accessToken = getAccessToken user.Id
+
+            let todayUtc = DateTimeOffset.UtcNow.Date
+            let start =
+                DateTimeOffset(todayUtc.Year, todayUtc.Month, todayUtc.Day, 0, 0, 0, TimeSpan.Zero)
+                    .AddDays(-10.0)
+            let pastEnd = start.AddDays(9.0) // yesterday (UTC) → ended
+            let partial: PartialRecurringTransaction =
+                { Name = "Ended Daily Bill"
+                  Amount = 100M
+                  Schedule = ScheduleType.ByInterval
+                                { Count = 1; Unit = IntervalUnit.Day
+                                  StartDate = start
+                                  EndDate = Some pastEnd }
+                  Type = RecurringTransactionType.Bill }
+            let! created = recurringTransactionDatabase.CreateAsync(user.Id, partial)
+
+            let updateData =
+                {| Name = "Ended Daily Bill"
+                   Amount = "100"
+                   ScheduleType = "interval"
+                   ByIntervalCount = "1"
+                   ByIntervalUnit = "day"
+                   ByIntervalStartDate = start.ToString("yyyy-MM-dd")
+                   ByIntervalEndDate = "" |}
+
+            let! response =
+                ApiTestHelpers.putJsonWithAuth client $"/api/v1/bills/{created.Id}" updateData accessToken
+
+            %response.StatusCode.Should().Be(HttpStatusCode.OK)
+
+            // LastAppliedDate advances to the latest occurrence on or before today (today), so the
+            // next due date is tomorrow — missed occurrences are not backfilled.
+            let! refreshed = recurringTransactionDatabase.GetAsync(user.Id, created.Id)
+            let rt = refreshed.Value
+            %rt.Schedule.Should().Be(
+                ScheduleType.ByInterval
+                    { Count = 1; Unit = IntervalUnit.Day; StartDate = start; EndDate = None })
+            %rt.LastAppliedDate.Should().BeSome()
+            %rt.LastAppliedDate.Value.Date.Should().Be(todayUtc)
+        }
+
+    [<Fact>]
+    member _.``PUT /api/v1/bills/:id should preserve an unchanged past interval end date``() =
+        task {
+            let! user = createTestUser ()
+            let! accessToken = getAccessToken user.Id
+
+            let now = DateTimeOffset.UtcNow
+            let start = now.AddDays(-10.0)
+            let pastEnd = now.AddDays(-1.0)
+            let pastEndStr = pastEnd.ToString("yyyy-MM-dd")
+            let partial: PartialRecurringTransaction =
+                { Name = "Ended Bill"
+                  Amount = 100M
+                  Schedule = ScheduleType.ByInterval
+                                { Count = 1; Unit = IntervalUnit.Day
+                                  StartDate = start
+                                  EndDate = Some pastEnd }
+                  Type = RecurringTransactionType.Bill }
+            let! created = recurringTransactionDatabase.CreateAsync(user.Id, partial)
+
+            // Resubmitting the stored past end date (e.g. an unrelated edit) must be accepted.
+            let updateData =
+                {| Name = "Ended Bill Renamed"
+                   Amount = "100"
+                   ScheduleType = "interval"
+                   ByIntervalCount = "1"
+                   ByIntervalUnit = "day"
+                   ByIntervalStartDate = start.ToString("yyyy-MM-dd")
+                   ByIntervalEndDate = pastEndStr |}
+
+            let! response =
+                ApiTestHelpers.putJsonWithAuth client $"/api/v1/bills/{created.Id}" updateData accessToken
+
+            %response.StatusCode.Should().Be(HttpStatusCode.OK)
+            let! body = response.Content.ReadAsStringAsync()
+            %body.Should().Contain("Ended Bill Renamed")
+            %body.Should().Contain($"\"byIntervalEndDate\":\"{pastEndStr}\"")
         }
 
 [<Collection("ApiIntegration")>]

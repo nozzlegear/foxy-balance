@@ -208,6 +208,7 @@ type CodecTests() =
               ByIntervalCount = None
               ByIntervalUnit = None
               ByIntervalStartDate = None
+              ByIntervalEndDate = None
               DateCreated = Some (DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero))
               LastAppliedDate = Some (DateTimeOffset(2024, 9, 1, 0, 0, 0, TimeSpan.Zero))
               Active = true
@@ -264,6 +265,7 @@ type CodecTests() =
                 ByIntervalCount = None
                 ByIntervalUnit = None
                 ByIntervalStartDate = None
+                ByIntervalEndDate = None
                 DateCreated = Some (DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero))
                 LastAppliedDate = None
                 Active = true
@@ -552,6 +554,7 @@ type CodecTests() =
               IntervalCount = Some 2
               IntervalUnit = Some "week"
               IntervalStart = Some "2027-01-01"
+              IntervalEnd = Some "2027-06-01"
               Type = "income" }
         let json = Codecs.tempRecurringTransactionItemsJson [ item ]
 
@@ -560,8 +563,19 @@ type CodecTests() =
         %json.Should().Contain("\"IntervalCount\":2")
         %json.Should().Contain("\"IntervalUnit\":\"week\"")
         %json.Should().Contain("\"IntervalStart\":\"2027-01-01\"")
+        %json.Should().Contain("\"IntervalEnd\":\"2027-06-01\"")
         %json.Should().Contain("\"Type\":\"income\"")
         %json.Should().NotContain("\"Week\"")
+
+    [<Fact>]
+    let ``RecurringTransactionDto decodes API-shaped yyyy-MM-dd interval dates`` () =
+        let json = """{"id":10,"name":"Rent","amount":1500.00,"weekOfMonth":1,"dayOfWeek":1,"scheduleType":"interval","byIntervalCount":2,"byIntervalUnit":"week","byIntervalStartDate":"2026-01-01","byIntervalEndDate":"2026-12-31","dateCreated":"2024-01-01T00:00:00+00:00","active":true,"type":"bill"}"""
+        match Codecs.deserialize Codecs.recurringTransactionDtoDecoder json with
+        | Ok dto ->
+            // Date-only strings parse at local midnight, so compare the calendar date.
+            %(dto.ByIntervalStartDate |> Option.map (fun d -> d.ToString("yyyy-MM-dd"))).Should().Be(Some "2026-01-01")
+            %(dto.ByIntervalEndDate |> Option.map (fun d -> d.ToString("yyyy-MM-dd"))).Should().Be(Some "2026-12-31")
+        | Error e -> Assert.Fail($"Expected Ok, got Error: {e}")
 
     // ---- Error cases ----
 

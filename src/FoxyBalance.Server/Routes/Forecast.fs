@@ -133,10 +133,11 @@ module Forecast =
                         let tmpIntervalCount = ctx.TryGetQueryStringValue "tmpIntervalCount" |> Option.defaultValue "1"
                         let tmpIntervalUnit = ctx.TryGetQueryStringValue "tmpIntervalUnit" |> Option.defaultValue "day"
                         let tmpIntervalStart = ctx.TryGetQueryStringValue "tmpIntervalStart" |> Option.defaultValue ""
+                        let tmpIntervalEnd = ctx.TryGetQueryStringValue "tmpIntervalEnd" |> Option.defaultValue ""
                         let tmpType = ctx.TryGetQueryStringValue "tmpType" |> Option.defaultValue "bill"
 
                         match ForecastService.validateTempItemWithInterval tmpName tmpAmount tmpScheduleType tmpWeek tmpDay tmpDate tmpType
-                                (Some tmpIntervalCount, Some tmpIntervalUnit, Some tmpIntervalStart, None) with
+                                (Some tmpIntervalCount, Some tmpIntervalUnit, Some tmpIntervalStart, Some tmpIntervalEnd, None) with
                         | Ok item ->
                             let updated = tmpItems @ [item]
                             let newTmpJson = serializeTempItems updated
@@ -161,6 +162,7 @@ module Forecast =
                                   IntervalCount = tmpIntervalCount
                                   IntervalUnit = tmpIntervalUnit
                                   IntervalStart = tmpIntervalStart
+                                  IntervalEnd = tmpIntervalEnd
                                   Type = tmpType }
                             let decoratedModel =
                                 { model with

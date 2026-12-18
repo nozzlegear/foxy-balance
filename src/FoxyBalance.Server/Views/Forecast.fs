@@ -264,6 +264,11 @@ module Forecast =
                     Form.HtmlName "tmpIntervalStart"
                     Form.Value model.TempItemForm.IntervalStart ]
 
+                Form.Element.DateInput [
+                    Form.LabelText "Interval end date (optional, inclusive)"
+                    Form.HtmlName "tmpIntervalEnd"
+                    Form.Value model.TempItemForm.IntervalEnd ]
+
                 Form.Element.MaybeError model.TempItemForm.Error
 
                 Form.Element.Raw [

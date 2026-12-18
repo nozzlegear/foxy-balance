@@ -20,13 +20,14 @@ module Forecast =
           Date: int option
           IntervalCount: int option
           IntervalUnit: string option  // "day" | "week" | "month"
-          IntervalStart: string option } // yyyy-MM-dd, interval schedules only
+          IntervalStart: string option // yyyy-MM-dd, interval schedules only
+          IntervalEnd: string option }  // yyyy-MM-dd, optional inclusive end (interval only)
 
     /// Parse a `--temp` spec: comma-separated key=value pairs. Keys: name (required),
     /// amount (required), type (bill|income, default bill), and exactly one schedule:
     /// week=N,day=M (1-4, 0-6) / date=D (1-31) / every=N,unit=day|week|month, plus optional
-    /// start=yyyy-MM-dd for intervals (ignored otherwise). Names containing ',' or '=' are
-    /// unsupported.
+    /// start=yyyy-MM-dd and end=yyyy-MM-dd (inclusive) for intervals (ignored otherwise).
+    /// Names containing ',' or '=' are unsupported.
     let parseTempSpec (spec: string) : Result<TempSpec, string> =
         let kv =
             spec.Split(',')
@@ -84,7 +85,7 @@ module Forecast =
             | [ "week" ] ->
                 match parseInt "week", parseInt "day" with
                 | Ok (Some w), Ok (Some d) when w >= 1 && w <= 4 && d >= 0 && d <= 6 ->
-                    Ok (Some w, Some d, None, None, None, None)
+                    Ok (Some w, Some d, None, None, None, None, None)
                 | Ok (Some w), _ when w < 1 || w > 4 ->
                     Error "Temp item key 'week' must be between 1 and 4."
                 | _, Ok (Some d) when d < 0 || d > 6 ->
@@ -93,7 +94,7 @@ module Forecast =
                 | _ -> Error "Temp item keys 'week' and 'day' must both be integers."
             | [ "date" ] ->
                 match parseInt "date" with
-                | Ok (Some d) when d >= 1 && d <= 31 -> Ok (None, None, Some d, None, None, None)
+                | Ok (Some d) when d >= 1 && d <= 31 -> Ok (None, None, Some d, None, None, None, None)
                 | Ok (Some _) -> Error "Temp item key 'date' must be between 1 and 31."
                 | Ok None -> Error "Temp item key 'date' must be an integer."
                 | Error e -> Error e
@@ -106,7 +107,7 @@ module Forecast =
                     | Some n ->
                         match tryGet "unit" with
                         | Some u when u = "day" || u = "week" || u = "month" ->
-                            Ok (None, None, None, Some n, Some u, tryGet "start")
+                            Ok (None, None, None, Some n, Some u, tryGet "start", tryGet "end")
                         | Some u -> Error $"Temp item key 'unit' must be 'day', 'week', or 'month' (got '{u}')."
                         | None -> Error "Temp item is missing required key 'unit'."
                     | None -> Error "Temp item key 'every' must be an integer."
@@ -118,10 +119,11 @@ module Forecast =
         | _, Error e, _, _ -> Error e
         | _, _, Error e, _ -> Error e
         | _, _, _, Error e -> Error e
-        | Ok name, Ok amount, Ok typ, Ok (week, day, date, intervalCount, intervalUnit, intervalStart) ->
+        | Ok name, Ok amount, Ok typ, Ok (week, day, date, intervalCount, intervalUnit, intervalStart, intervalEnd) ->
             Ok { Name = name; Amount = amount; Type = typ
                  Week = week; Day = day; Date = date
-                 IntervalCount = intervalCount; IntervalUnit = intervalUnit; IntervalStart = intervalStart }
+                 IntervalCount = intervalCount; IntervalUnit = intervalUnit; IntervalStart = intervalStart
+                 IntervalEnd = intervalEnd }
 
     /// Convert a parsed spec into the `tmp` JSON DTO shape.
     let tempSpecToItemDto (s: TempSpec) : TempRecurringTransactionItemDto =
@@ -133,6 +135,7 @@ module Forecast =
           IntervalCount = s.IntervalCount
           IntervalUnit = s.IntervalUnit
           IntervalStart = s.IntervalStart
+          IntervalEnd = s.IntervalEnd
           Type = s.Type }
 
     /// Parse all `--temp` specs and serialize them to the `tmp` query parameter JSON.
@@ -155,7 +158,7 @@ module Forecast =
         let endOpt = optionMaybe<string> "--end" |> desc "Forecast end date yyyy-MM-dd (default: today + 30 days)"
         let overrideBalanceOpt = optionMaybe<string> "--override-balance" |> desc "Override the starting balance with this amount"
         let excludeOpt = option<string[]> "--exclude" |> desc "Exclude an event by its Event ID from the forecast (repeatable, e.g. --exclude r45-2027-01-15)"
-        let tempOpt = option<string[]> "--temp" |> desc "Add a temporary recurring transaction (repeatable): name=...,amount=...,type=bill|income,week=N,day=M | date=D | every=N,unit=day|week|month[,start=yyyy-MM-dd]"
+        let tempOpt = option<string[]> "--temp" |> desc "Add a temporary recurring transaction (repeatable): name=...,amount=...,type=bill|income,week=N,day=M | date=D | every=N,unit=day|week|month[,start=yyyy-MM-dd][,end=yyyy-MM-dd]"
         let jsonOpt = option<bool> "--json" |> desc "Output as JSON (includes HATEOAS links)" |> defaultValue false
 
         let action (ctx: ActionContext) =

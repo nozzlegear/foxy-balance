@@ -124,6 +124,11 @@ module ApiDtos =
         | ScheduleType.ByInterval sched -> Some (sched.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
         | _ -> None
 
+    let private byIntervalEndDate (t: RecurringTransaction) =
+        match t.Schedule with
+        | ScheduleType.ByInterval sched -> sched.EndDate |> Option.map (fun e -> e.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+        | _ -> None
+
     let fromRecurringTransaction (t: RecurringTransaction) =
         let weekOfMonth, dayOfWeek, byIntervalCountOpt, byIntervalUnitOpt = scheduleInfo t
         {| Id = t.Id
@@ -137,6 +142,7 @@ module ApiDtos =
            ByIntervalCount = byIntervalCountOpt
            ByIntervalUnit = byIntervalUnitOpt
            ByIntervalStartDate = byIntervalStartDate t
+           ByIntervalEndDate = byIntervalEndDate t
            Type = match t.Type with | RecurringTransactionType.Bill -> "bill" | RecurringTransactionType.Income -> "income"
            DateCreated = t.DateCreated
            LastAppliedDate = t.LastAppliedDate

@@ -1,5 +1,6 @@
 namespace FoxyBalance.Server.Routes
 
+open System
 open Npgsql
 open FoxyBalance.Database.Interfaces
 open FoxyBalance.Server.Services
@@ -66,6 +67,7 @@ module Bills =
           ByIntervalCount = request.ByIntervalCount |> Option.defaultValue ""
           ByIntervalUnit = request.ByIntervalUnit |> Option.defaultValue ""
           ByIntervalStartDate = request.ByIntervalStartDate |> Option.defaultValue ""
+          ByIntervalEndDate = request.ByIntervalEndDate |> Option.defaultValue ""
           Type = request.Type |> Option.defaultValue "bill" }
 
     /// Humanize a Postgres constraint violation into a user-facing form error.
@@ -81,7 +83,8 @@ module Bills =
             let! request = ctx.BindFormAsync<EditRecurringTransactionRequest>()
             let database = ctx.GetService<IRecurringTransactionDatabase>()
 
-            match EditRecurringTransactionRequest.Validate request with
+            let today = DateTimeOffset.UtcNow
+            match EditRecurringTransactionRequest.Validate request None today with
             | Error msg ->
                 let model = modelFromFailedRequest request msg
 
@@ -114,7 +117,14 @@ module Bills =
             let! request = ctx.BindFormAsync<EditRecurringTransactionRequest>()
             let database = ctx.GetService<IRecurringTransactionDatabase>()
 
-            match EditRecurringTransactionRequest.Validate request with
+            let! existing = database.GetAsync(session.UserId, billId)
+            let today = DateTimeOffset.UtcNow
+            let existingEndDate =
+                match existing with
+                | Some t -> RecurringSchedule.intervalEndDate t.Schedule
+                | None -> None
+
+            match EditRecurringTransactionRequest.Validate request existingEndDate today with
             | Error msg ->
                 let model = modelFromFailedRequest request msg
 
@@ -129,6 +139,15 @@ module Bills =
             | Ok partialTransaction ->
                 try
                     let! _updated = database.UpdateAsync(session.UserId, billId, partialTransaction)
+                    // Re-activation: if the RT was ended and this update clears or moves the end
+                    // date to the future, advance LastAppliedDate so the next due date is the first
+                    // future occurrence (missed occurrences are not backfilled).
+                    match existing with
+                    | Some existingT ->
+                        match RecurringSchedule.reactivationAdvance existingT.Schedule partialTransaction.Schedule today with
+                        | Some advanceTo -> do! database.UpdateLastAppliedDateAsync(session.UserId, billId, advanceTo)
+                        | None -> ()
+                    | None -> ()
                     return! redirectTo false "/recurring" next ctx
                 with
                 | :? PostgresException as ex when (ex.SqlState = "23514" || ex.SqlState = "23505" || ex.SqlState = "23503") ->
@@ -156,9 +175,15 @@ module Bills =
             // Get the current transaction to check its active status
             match! database.GetAsync(session.UserId, billId) with
             | Some t ->
-                // Toggle the active status
-                do! database.SetActiveAsync(session.UserId, billId, not t.Active)
-                return! redirectTo false "/recurring" next ctx
+                // An ended RT cannot be toggled: flipping `active` would not make it fire (the end
+                // date governs expiry). The list page hides the toggle for ended RTs; this is the
+                // server-side guard for direct posts.
+                if RecurringSchedule.isEnded t.Schedule (DateTimeOffset.UtcNow) then
+                    return! (setStatusCode 422 >=> text "This recurring transaction has ended. Edit its end date to re-activate it.") next ctx
+                else
+                    // Toggle the active status
+                    do! database.SetActiveAsync(session.UserId, billId, not t.Active)
+                    return! redirectTo false "/recurring" next ctx
             | None ->
                 return! (setStatusCode 404 >=> text "Not found") next ctx
         })

@@ -3,6 +3,7 @@ namespace FoxyBalance.Server.Views
 open FoxyBalance.Database.Models
 open FoxyBalance.Server.Views.Components
 open FoxyBalance.Server.Models.ViewModels
+open FoxyBalance.Server.Services
 open Giraffe.ViewEngine
 module G = HtmlElements
 module A = Attributes
@@ -35,7 +36,9 @@ module Bills =
         | ScheduleType.ByInterval sched ->
             let unitStr = match sched.Unit with | IntervalUnit.Day -> "day" | IntervalUnit.Week -> "week" | IntervalUnit.Month -> "month"
             let every = if sched.Count = 1 then $"Every {unitStr}" else $"Every {sched.Count} {unitStr}s"
-            $"{every} from {Format.date sched.StartDate}"
+            match sched.EndDate with
+            | Some e -> $"{every} from {Format.date sched.StartDate} until {Format.date e}"
+            | None -> $"{every} from {Format.date sched.StartDate}"
 
     let private recurringTypeLabel (t : RecurringTransactionType) =
         match t with
@@ -53,6 +56,7 @@ module Bills =
 
     let listBillsPage (model : RecurringBillsListViewModel) : XmlNode =
         let title = "Recurring"
+        let today = System.DateTimeOffset.UtcNow
 
         Shared.pageContainer title Shared.Authenticated Shared.WrappedInSection [
             Shared.level [
@@ -80,6 +84,9 @@ module Bills =
                     ]
                     Shared.TableBody [
                         for bill in model.Bills do
+                            // An ended RT (interval end date passed) wins over Active/Paused, and its
+                            // toggle is hidden because flipping `active` would not make it fire.
+                            let ended = RecurringSchedule.isEnded bill.Schedule today
                             yield Shared.TableRow [
                                 Shared.TableCell (G.a [A._href (sprintf "/recurring/%i" bill.Id)] [G.str bill.Name])
                                 Shared.TableCell (recurringTypeBadge bill.Type)
@@ -90,15 +97,18 @@ module Bills =
                                     | Some date -> Format.date date |> G.str
                                     | None -> G.str "Never"
                                 )
-                                Shared.TableCell (G.str (if bill.Active then "Active" else "Paused"))
+                                Shared.TableCell (G.str (if ended then "Ended" elif bill.Active then "Active" else "Paused"))
                                 Shared.TableCell (
-                                    Form.create [Form.Method Form.Post; Form.Action (sprintf "/recurring/%i/toggle" bill.Id)] [
-                                        Form.Element.Button [
-                                            Form.ButtonText (if bill.Active then "Pause" else "Resume")
-                                            Form.Color Form.ButtonColor.PlainLink
-                                            Form.Type Form.Submit
+                                    if ended then
+                                        G.str ""
+                                    else
+                                        Form.create [Form.Method Form.Post; Form.Action (sprintf "/recurring/%i/toggle" bill.Id)] [
+                                            Form.Element.Button [
+                                                Form.ButtonText (if bill.Active then "Pause" else "Resume")
+                                                Form.Color Form.ButtonColor.PlainLink
+                                                Form.Type Form.Submit
+                                            ]
                                         ]
-                                    ]
                                 )
                             ]
                     ]
@@ -114,6 +124,20 @@ module Bills =
         let title = if isNew then "New Recurring Transaction" else "Edit Recurring Transaction"
         let action = if isNew then "/recurring/new" else sprintf "/recurring/%i" billId
         let buttonText = if isNew then "Create Recurring Transaction" else "Update Recurring Transaction"
+
+        // Warn when editing an interval RT whose stored end date has already passed (it is "ended").
+        // Static, server-rendered: parsed from the submitted/loaded end-date string, no client JS.
+        let endedWarning =
+            if viewModel.ScheduleType = "interval" && not (System.String.IsNullOrWhiteSpace viewModel.ByIntervalEndDate) then
+                match System.DateTimeOffset.TryParseExact(viewModel.ByIntervalEndDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None) with
+                | true, e ->
+                    if e.Date < System.DateTimeOffset.UtcNow.Date then
+                        Some (sprintf "This recurring transaction ended on %s. Set a future end date or clear it to re-activate; occurrences missed while ended won't be backfilled." (Format.date e))
+                    else
+                        None
+                | false, _ -> None
+            else
+                None
 
         let deleteButton =
             if isNew then
@@ -282,9 +306,19 @@ module Bills =
                                 Form.HtmlName "byIntervalStartDate"
                                 Form.Required
                                 Form.Value viewModel.ByIntervalStartDate ]
+
+                            Form.Element.DateInput [
+                                Form.LabelText "End date"
+                                Form.HtmlName "byIntervalEndDate"
+                                Form.HelpText "Optional. The end date is inclusive — the final occurrence may fall on this date."
+                                Form.Value viewModel.ByIntervalEndDate ]
                         ])
                     else
                         None)
+
+                match endedWarning with
+                | Some msg -> Form.Element.Raw [G.div [A._class "notification is-warning"] [G.p [] [G.str msg]]]
+                | None -> Form.Element.EmptyDiv
 
                 Form.Element.MaybeError viewModel.Error
 

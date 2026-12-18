@@ -121,7 +121,9 @@ type ScheduledDateScheduleDef =
 type IntervalUnit = Day | Week | Month
 /// StartDate anchors occurrence enumeration: occurrences are StartDate + k * (Count x Unit),
 /// stepped by index so month arithmetic doesn't drift.
-type IntervalScheduleDef = { Count: int; Unit: IntervalUnit; StartDate: DateTimeOffset }
+/// EndDate is an optional inclusive bound: occurrences after EndDate do not fire. The row's
+/// Active flag is independent — expiry is enforced by a query filter, not a state change.
+type IntervalScheduleDef = { Count: int; Unit: IntervalUnit; StartDate: DateTimeOffset; EndDate: DateTimeOffset option }
 
 type ScheduleType =
     | ByWeekOfMonth of WeekOfMonthScheduleDef

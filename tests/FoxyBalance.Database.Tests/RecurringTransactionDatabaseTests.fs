@@ -87,7 +87,7 @@ type RecurringTransactionDatabaseTests(fixture: DbContainerFixture) =
             let partial: PartialRecurringTransaction =
                 { Name = $"Interval {count} {unitStr}"
                   Amount = 42.50M
-                  Schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero) }
+                  Schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero); EndDate = None }
                   Type = RecurringTransactionType.Bill }
 
             // Create then read back
@@ -100,7 +100,7 @@ type RecurringTransactionDatabaseTests(fixture: DbContainerFixture) =
             | None -> failwith "expected recurring transaction to exist"
 
             // Update to a different interval and read back
-            let updatedSchedule = ScheduleType.ByInterval { Count = count + 1; Unit = unit; StartDate = DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero) }
+            let updatedSchedule = ScheduleType.ByInterval { Count = count + 1; Unit = unit; StartDate = DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero); EndDate = Some (DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero)) }
             let! updated = database.UpdateAsync(user.Id, created.Id, { partial with Schedule = updatedSchedule })
             %updated.Schedule.Should().Be(updatedSchedule)
 
@@ -553,6 +553,52 @@ type RecurringTransactionDatabaseTests(fixture: DbContainerFixture) =
             let resultsList = results |> Seq.toList
             let matchingBill = resultsList |> List.tryFind (fun (_, b) -> b.Id = created.Id)
             %matchingBill.Should().BeNone()
+        }
+
+    [<Fact>]
+    member _.``GetRecurringTransactionsDueForApplicationAsync excludes ended interval bills``() =
+        task {
+            let! user = createUser ()
+            let partialBill: PartialRecurringTransaction =
+                { Name = "Ended Interval"
+                  Amount = 100M
+                  Schedule = ScheduleType.ByInterval
+                                { Count = 1; Unit = IntervalUnit.Day
+                                  StartDate = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+                                  EndDate = Some (DateTimeOffset(2026, 1, 10, 0, 0, 0, TimeSpan.Zero)) }
+                  Type = RecurringTransactionType.Bill }
+
+            let! created = database.CreateAsync(user.Id, partialBill)
+
+            // currentDate is after the inclusive end date → the bill has ended.
+            let! results = database.GetRecurringTransactionsDueForApplicationAsync(DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero))
+
+            let resultsList = results |> Seq.toList
+            let matchingBill = resultsList |> List.tryFind (fun (_, b) -> b.Id = created.Id)
+            %matchingBill.Should().BeNone()
+        }
+
+    [<Fact>]
+    member _.``GetRecurringTransactionsDueForApplicationAsync includes interval bills ending on currentDate``() =
+        task {
+            let! user = createUser ()
+            let partialBill: PartialRecurringTransaction =
+                { Name = "Ends Today"
+                  Amount = 100M
+                  Schedule = ScheduleType.ByInterval
+                                { Count = 1; Unit = IntervalUnit.Day
+                                  StartDate = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+                                  EndDate = Some (DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero)) }
+                  Type = RecurringTransactionType.Bill }
+
+            let! created = database.CreateAsync(user.Id, partialBill)
+
+            // Inclusive end date: currentDate equals the end date → still eligible.
+            let! results = database.GetRecurringTransactionsDueForApplicationAsync(DateTimeOffset(2026, 1, 20, 0, 0, 0, TimeSpan.Zero))
+
+            let resultsList = results |> Seq.toList
+            let matchingBill = resultsList |> List.tryFind (fun (_, b) -> b.Id = created.Id)
+            %matchingBill.Should().BeSome()
         }
 
     [<Fact>]

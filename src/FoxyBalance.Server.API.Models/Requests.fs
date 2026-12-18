@@ -31,6 +31,7 @@ type ApiRecurringTransactionRequest =
       ByIntervalCount: string option // New: interval count
       ByIntervalUnit: string option  // New: "day" | "week" | "month"
       ByIntervalStartDate: string option // New: yyyy-MM-dd, required when ScheduleType = "interval"
+      ByIntervalEndDate: string option   // yyyy-MM-dd, optional inclusive end when ScheduleType = "interval"
       Type: string option }
 
 /// Match execution request

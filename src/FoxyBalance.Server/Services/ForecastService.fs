@@ -22,6 +22,7 @@ type TempRecurringTransactionDto =
       IntervalCount : int option
       IntervalUnit : string option
       IntervalStart : string option   // yyyy-MM-dd; absent/unparseable → today
+      IntervalEnd : string option     // yyyy-MM-dd; inclusive end date for interval schedules
       Type : string }   // "bill" | "income"
 
 type ForecastService(
@@ -64,8 +65,16 @@ type ForecastService(
                                 | true, sd -> DateTimeOffset(sd.Year, sd.Month, sd.Day, 0, 0, 0, TimeSpan.Zero)
                                 | false, _ -> DateTimeOffset.UtcNow.Date
                             | None -> DateTimeOffset.UtcNow.Date
+                        // Inclusive end date; unparseable/absent → no end date.
+                        let endDate =
+                            match d.IntervalEnd with
+                            | Some s ->
+                                match DateTimeOffset.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+                                | true, ed -> Some (DateTimeOffset(ed.Year, ed.Month, ed.Day, 0, 0, 0, TimeSpan.Zero))
+                                | false, _ -> None
+                            | None -> None
                         Some { Name = d.Name; Amount = d.Amount
-                               Schedule = ScheduleType.ByInterval { Count = count; Unit = u; StartDate = startDate }
+                               Schedule = ScheduleType.ByInterval { Count = count; Unit = u; StartDate = startDate; EndDate = endDate }
                                Type = tempType }
                     | _ -> None)
             with
@@ -83,12 +92,12 @@ type ForecastService(
                       Week = Some (sched.WeekOfMonth.ToInt())
                       Day = Some (int sched.DayOfWeek)
                       Date = None
-                      IntervalCount = None; IntervalUnit = None; IntervalStart = None
+                      IntervalCount = None; IntervalUnit = None; IntervalStart = None; IntervalEnd = None
                       Type = typeStr }
                 | ScheduleType.ByCalendarDate sched ->
                     { Name = t.Name; Amount = t.Amount
                       Week = None; Day = None; Date = Some sched.Date
-                      IntervalCount = None; IntervalUnit = None; IntervalStart = None
+                      IntervalCount = None; IntervalUnit = None; IntervalStart = None; IntervalEnd = None
                       Type = typeStr }
                 | ScheduleType.ByInterval sched ->
                     let u = match sched.Unit with | IntervalUnit.Day -> "day" | IntervalUnit.Week -> "week" | IntervalUnit.Month -> "month"
@@ -96,6 +105,7 @@ type ForecastService(
                       Week = None; Day = None; Date = None
                       IntervalCount = Some sched.Count; IntervalUnit = Some u
                       IntervalStart = Some (Format.date sched.StartDate)
+                      IntervalEnd = sched.EndDate |> Option.map Format.date
                       Type = typeStr })
         JsonSerializer.Serialize<TempRecurringTransactionDto list>(dtos, ForecastService.jsonOptions)
 
@@ -355,25 +365,27 @@ type ForecastService(
         (week : string) (day : string) (date : string)
         (typeStr : string)
         : Result<TempRecurringTransaction, string> =
-        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, None, None, None, None)
+        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, None, None, None, None, None)
 
     /// Variant of validateTempItem with interval parameters (only consulted when
     /// `scheduleType` is "interval"). `intervalStart` is optional and defaults to `today`
-    /// (also when unparseable). `today` defaults to UtcNow so tests can anchor it.
+    /// (also when unparseable). `intervalEnd` is an optional inclusive end date; when provided it
+    /// must parse and be strictly after the start date. `today` defaults to UtcNow so tests can
+    /// anchor it.
     /// (F# cannot overload curried methods, so this is a separate member name.)
     static member validateTempItemWithInterval
         (name : string) (amount : string) (scheduleType : string)
         (week : string) (day : string) (date : string)
         (typeStr : string)
-        (intervalCount : string option, intervalUnit : string option, intervalStart : string option, today : DateTimeOffset option)
+        (intervalCount : string option, intervalUnit : string option, intervalStart : string option, intervalEnd : string option, today : DateTimeOffset option)
         : Result<TempRecurringTransaction, string> =
-        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, intervalCount, intervalUnit, intervalStart, today)
+        ForecastService.validateTempItemCore (name, amount, scheduleType, week, day, date, typeStr, intervalCount, intervalUnit, intervalStart, intervalEnd, today)
 
     static member private validateTempItemCore
         (name : string, amount : string, scheduleType : string,
          week : string, day : string, date : string,
          typeStr : string,
-         intervalCount : string option, intervalUnit : string option, intervalStart : string option, today : DateTimeOffset option)
+         intervalCount : string option, intervalUnit : string option, intervalStart : string option, intervalEnd : string option, today : DateTimeOffset option)
         : Result<TempRecurringTransaction, string> =
         let trimmedName = name.Trim()
         if System.String.IsNullOrEmpty trimmedName then
@@ -437,8 +449,23 @@ type ForecastService(
                                         | true, sd -> DateTimeOffset(sd.Year, sd.Month, sd.Day, 0, 0, 0, TimeSpan.Zero)
                                         | false, _ -> todayDate
                                     | _ -> todayDate
-                                Ok { Name = trimmedName; Amount = amt
-                                     Schedule = ByInterval { Count = countVal; Unit = u; StartDate = startDate }
-                                     Type = tempType }
+                                // Optional inclusive end date: when provided it must parse and be
+                                // strictly after the start date.
+                                match intervalEnd with
+                                | Some s when not (System.String.IsNullOrWhiteSpace s) ->
+                                    match DateTimeOffset.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+                                    | false, _ -> Error "Interval end date must be a valid date (yyyy-MM-dd)."
+                                    | true, ed ->
+                                        let endDate = DateTimeOffset(ed.Year, ed.Month, ed.Day, 0, 0, 0, TimeSpan.Zero)
+                                        if endDate.Date <= startDate.Date then
+                                            Error "Interval end date must be after the start date."
+                                        else
+                                            Ok { Name = trimmedName; Amount = amt
+                                                 Schedule = ByInterval { Count = countVal; Unit = u; StartDate = startDate; EndDate = Some endDate }
+                                                 Type = tempType }
+                                | _ ->
+                                    Ok { Name = trimmedName; Amount = amt
+                                         Schedule = ByInterval { Count = countVal; Unit = u; StartDate = startDate; EndDate = None }
+                                         Type = tempType }
                     | other ->
                         Error $"Unrecognized schedule type {other}."

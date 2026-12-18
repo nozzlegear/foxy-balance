@@ -58,6 +58,17 @@ type ForecastCommandTests() =
         | Error e -> Assert.Fail($"Expected Ok, got Error: {e}")
 
     [<Fact>]
+    let ``parseTempSpec parses an interval schedule with an end date`` () =
+        let result =
+            Forecast.parseTempSpec "name=Contract,amount=2000,every=2,unit=week,start=2027-01-01,end=2027-06-30"
+
+        match result with
+        | Ok spec ->
+            %spec.IntervalStart.Should().Be(Some "2027-01-01")
+            %spec.IntervalEnd.Should().Be(Some "2027-06-30")
+        | Error e -> Assert.Fail($"Expected Ok, got Error: {e}")
+
+    [<Fact>]
     let ``parseTempSpec ignores start for non-interval schedules`` () =
         // start= without every=/unit= is ignored (web's ignore-irrelevant-fields pattern).
         let result = Forecast.parseTempSpec "name=Phone,amount=50,date=15,start=2027-01-01"
@@ -132,7 +143,7 @@ type ForecastCommandTests() =
         let result =
             Forecast.buildTempJson
                 [ "name=Gym,amount=120,type=bill,week=2,day=5"
-                  "name=Contract,amount=2000,type=income,every=2,unit=week,start=2027-01-01" ]
+                  "name=Contract,amount=2000,type=income,every=2,unit=week,start=2027-01-01,end=2027-06-30" ]
 
         match result with
         | Ok (Some json) ->
@@ -142,6 +153,7 @@ type ForecastCommandTests() =
             %json.Should().Contain("\"Name\":\"Contract\"")
             %json.Should().Contain("\"IntervalCount\":2")
             %json.Should().Contain("\"IntervalStart\":\"2027-01-01\"")
+            %json.Should().Contain("\"IntervalEnd\":\"2027-06-30\"")
         | other -> Assert.Fail($"Expected Ok (Some json), got {other}")
 
 

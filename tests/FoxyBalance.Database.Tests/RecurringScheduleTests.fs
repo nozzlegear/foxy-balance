@@ -43,7 +43,7 @@ module RecurringScheduleTests =
         let from = DateTimeOffset.Parse(fromStr).ToUniversalTime() |> fun d -> DateTimeOffset(d.Year, d.Month, d.Day, 0, 0, 0, TimeSpan.Zero)
         let to' = DateTimeOffset.Parse(toStr).ToUniversalTime() |> fun d -> DateTimeOffset(d.Year, d.Month, d.Day, 0, 0, 0, TimeSpan.Zero)
         // Anchor at the range start so the expected occurrences are unchanged.
-        let schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = from }
+        let schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = from; EndDate = None }
 
         let occ = RecurringSchedule.enumerateOccurrences schedule from to'
 
@@ -60,7 +60,7 @@ module RecurringScheduleTests =
         let expectedStepDays = if unitStr = "day" then count else count * 7
         let from = dto 2026 1 1
         let to' = dto 2026 4 1
-        let schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = from }
+        let schedule = ScheduleType.ByInterval { Count = count; Unit = unit; StartDate = from; EndDate = None }
 
         let occ = RecurringSchedule.enumerateOccurrences schedule from to'
 
@@ -75,7 +75,7 @@ module RecurringScheduleTests =
         ([<CombinatorialValues(1, 2, 3, 6, 12)>] count: int) =
         let from = dto 2026 1 31
         let to' = dto 2027 12 31
-        let schedule = ScheduleType.ByInterval { Count = count; Unit = IntervalUnit.Month; StartDate = from }
+        let schedule = ScheduleType.ByInterval { Count = count; Unit = IntervalUnit.Month; StartDate = from; EndDate = None }
 
         let occ = RecurringSchedule.enumerateOccurrences schedule from to'
 
@@ -91,7 +91,7 @@ module RecurringScheduleTests =
     let ``ByInterval every 2 weeks starting Nov 5 2026 yields 2 in November and 3 in December`` () =
         let from = dto 2026 11 5
         let to' = dto 2026 12 31
-        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Week; StartDate = from }
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Week; StartDate = from; EndDate = None }
 
         let occ = RecurringSchedule.enumerateOccurrences schedule from to'
 
@@ -106,14 +106,14 @@ module RecurringScheduleTests =
     let ``enumerateOccurrences ByInterval includes both range endpoints when they land on occurrences`` () =
         let from = dto 2026 3 1
         let to' = dto 2026 3 15
-        let occ = RecurringSchedule.enumerateOccurrences (ScheduleType.ByInterval { Count = 7; Unit = IntervalUnit.Day; StartDate = from }) from to'
+        let occ = RecurringSchedule.enumerateOccurrences (ScheduleType.ByInterval { Count = 7; Unit = IntervalUnit.Day; StartDate = from; EndDate = None }) from to'
         Assert.Equal("2026-03-01,2026-03-08,2026-03-15", String.Join(",", dates occ))
 
     [<Fact>]
     let ``enumerateOccurrences ByInterval empty when range shorter than interval`` () =
         let from = dto 2026 3 1
         let to' = dto 2026 3 5
-        let occ = RecurringSchedule.enumerateOccurrences (ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = from }) from to'
+        let occ = RecurringSchedule.enumerateOccurrences (ScheduleType.ByInterval { Count = 10; Unit = IntervalUnit.Day; StartDate = from; EndDate = None }) from to'
         Assert.Equal("2026-03-01", String.Join(",", dates occ))
 
     // ---- existing schedule types still work (regression) ----
@@ -172,3 +172,83 @@ module RecurringScheduleTests =
 
         Assert.Equal(expectedDue, due)
         Assert.Equal(DateTimeOffset.Parse(expectedStampStr + "T00:00:00Z").Date, stamp.Date)
+
+    // ---- interval end date ----
+
+    [<Fact>]
+    let ``enumerateOccurrences ByInterval includes an occurrence landing on the end date`` () =
+        let from = dto 2026 1 1
+        let to' = dto 2026 1 31
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = from; EndDate = Some (dto 2026 1 5) }
+        let occ = RecurringSchedule.enumerateOccurrences schedule from to'
+        Assert.Equal("2026-01-01,2026-01-03,2026-01-05", String.Join(",", dates occ))
+
+    [<Fact>]
+    let ``enumerateOccurrences ByInterval excludes occurrences after the end date`` () =
+        let from = dto 2026 1 1
+        let to' = dto 2026 1 31
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = from; EndDate = Some (dto 2026 1 4) }
+        let occ = RecurringSchedule.enumerateOccurrences schedule from to'
+        Assert.Equal("2026-01-01,2026-01-03", String.Join(",", dates occ))
+
+    [<Fact>]
+    let ``enumerateOccurrences ByInterval is empty when the end date is before the range`` () =
+        let schedule = ScheduleType.ByInterval { Count = 1; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 31) }
+        let occ = RecurringSchedule.enumerateOccurrences schedule (dto 2026 2 1) (dto 2026 2 28)
+        Assert.Empty(occ)
+
+    [<Fact>]
+    let ``latestOccurrenceOnOrBefore returns latest occurrence at or before the date`` () =
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = None }
+        let actual = RecurringSchedule.latestOccurrenceOnOrBefore schedule (dto 2026 1 6)
+        Assert.Equal(dto 2026 1 5, actual |> Option.get)
+
+    [<Fact>]
+    let ``latestOccurrenceOnOrBefore caps at the inclusive end date`` () =
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 5) }
+        let actual = RecurringSchedule.latestOccurrenceOnOrBefore schedule (dto 2026 1 20)
+        Assert.Equal(dto 2026 1 5, actual |> Option.get)
+
+    [<Fact>]
+    let ``latestOccurrenceOnOrBefore returns None when the start date is after the date`` () =
+        let schedule = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 10; EndDate = None }
+        let actual = RecurringSchedule.latestOccurrenceOnOrBefore schedule (dto 2026 1 5)
+        Assert.True(actual.IsNone)
+
+    [<Fact>]
+    let ``isEnded is true only when the end date is strictly before today`` () =
+        let ended = ScheduleType.ByInterval { Count = 1; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 5) }
+        let endsToday = ScheduleType.ByInterval { Count = 1; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 6) }
+        let noEnd = ScheduleType.ByInterval { Count = 1; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = None }
+        let today = dto 2026 1 6
+        Assert.True(RecurringSchedule.isEnded ended today)
+        Assert.False(RecurringSchedule.isEnded endsToday today)
+        Assert.False(RecurringSchedule.isEnded noEnd today)
+
+    [<Fact>]
+    let ``reactivationAdvance advances when an ended end date is cleared`` () =
+        let old = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 5) }
+        let new' = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = None }
+        let advance = RecurringSchedule.reactivationAdvance old new' (dto 2026 1 10)
+        Assert.Equal(dto 2026 1 9, advance |> Option.get)
+
+    [<Fact>]
+    let ``reactivationAdvance advances when an ended end date is moved to the future`` () =
+        let old = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 5) }
+        let new' = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 2 1) }
+        let advance = RecurringSchedule.reactivationAdvance old new' (dto 2026 1 10)
+        Assert.Equal(dto 2026 1 9, advance |> Option.get)
+
+    [<Fact>]
+    let ``reactivationAdvance returns None when the new end date is still in the past`` () =
+        let old = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 5) }
+        let new' = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 7) }
+        let advance = RecurringSchedule.reactivationAdvance old new' (dto 2026 1 10)
+        Assert.True(advance.IsNone)
+
+    [<Fact>]
+    let ``reactivationAdvance returns None when the old schedule was not ended`` () =
+        let old = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = Some (dto 2026 1 20) }
+        let new' = ScheduleType.ByInterval { Count = 2; Unit = IntervalUnit.Day; StartDate = dto 2026 1 1; EndDate = None }
+        let advance = RecurringSchedule.reactivationAdvance old new' (dto 2026 1 10)
+        Assert.True(advance.IsNone)

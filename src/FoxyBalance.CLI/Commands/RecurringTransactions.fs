@@ -86,6 +86,7 @@ module RecurringTransactions =
         let intervalCountOpt = optionMaybe<string> "--interval-count" |> desc "Interval count N (e.g. 2) [when schedule-type=interval]"
         let intervalUnitOpt = optionMaybe<string> "--interval-unit" |> desc "Interval unit: day, week, or month [when schedule-type=interval]"
         let intervalStartDateOpt = optionMaybe<string> "--interval-start-date" |> desc "Interval start date yyyy-MM-dd (required when schedule-type=interval)"
+        let intervalEndDateOpt = optionMaybe<string> "--interval-end-date" |> desc "Interval end date yyyy-MM-dd (optional, inclusive) [when schedule-type=interval]"
         let typeOpt = optionMaybe<string> "--type" |> desc "Transaction type: bill or income [default: bill]"
         let jsonOpt = option<bool> "--json" |> desc "Output as JSON (includes HATEOAS links)" |> defaultValue false
 
@@ -100,6 +101,7 @@ module RecurringTransactions =
             let intervalCount = ctx.ParseResult.GetValue<string option> "--interval-count"
             let intervalUnit = ctx.ParseResult.GetValue<string option> "--interval-unit"
             let intervalStartDate = ctx.ParseResult.GetValue<string option> "--interval-start-date"
+            let intervalEndDate = ctx.ParseResult.GetValue<string option> "--interval-end-date"
             let typ = ctx.ParseResult.GetValue<string option> "--type"
             let json = ctx.ParseResult.GetValue<bool> "--json"
             async {
@@ -117,20 +119,21 @@ module RecurringTransactions =
                     if String.IsNullOrWhiteSpace s then "week" else s.ToLowerInvariant()
 
                 // Only prompt for fields relevant to the chosen schedule type.
-                let weekOfMonthOpt, dayOfWeekOpt, dayOfMonthOpt, applyDateOpt, intervalCountOpt, intervalUnitOpt, intervalStartDateOpt =
+                let weekOfMonthOpt, dayOfWeekOpt, dayOfMonthOpt, applyDateOpt, intervalCountOpt, intervalUnitOpt, intervalStartDateOpt, intervalEndDateOpt =
                     if resolvedScheduleType = "date" then
                         let dom = resolve "Day of month (1-31): " dayOfMonth
                         let apply = resolve "Apply policy for days 29-31 (early or late, leave blank if N/A): " applyDate
-                        None, None, Some dom, (if String.IsNullOrWhiteSpace apply then None else Some apply), None, None, None
+                        None, None, Some dom, (if String.IsNullOrWhiteSpace apply then None else Some apply), None, None, None, None
                     elif resolvedScheduleType = "interval" then
                         let count = resolve "Interval count (e.g. 2): " intervalCount
                         let unit = resolve "Interval unit (day, week, or month): " intervalUnit
                         let startDate = resolve "Interval start date (yyyy-MM-dd): " intervalStartDate
-                        None, None, None, None, Some count, (if String.IsNullOrWhiteSpace unit then None else Some (unit.ToLowerInvariant())), Some startDate
+                        let endDate = resolve "Interval end date (yyyy-MM-dd, leave blank for no end date): " intervalEndDate
+                        None, None, None, None, Some count, (if String.IsNullOrWhiteSpace unit then None else Some (unit.ToLowerInvariant())), Some startDate, (if String.IsNullOrWhiteSpace endDate then None else Some endDate)
                     else
                         let w = resolve "Week of month (1-4): " week
                         let d = resolve "Day of week (0=Sunday, 6=Saturday): " dayOfWeek
-                        Some w, Some d, None, None, None, None, None
+                        Some w, Some d, None, None, None, None, None, None
 
                 // Interval schedules require a start date.
                 let hasStartDate = match intervalStartDateOpt with Some s when not (String.IsNullOrWhiteSpace s) -> true | _ -> false
@@ -150,6 +153,7 @@ module RecurringTransactions =
                           ByIntervalCount = intervalCountOpt
                           ByIntervalUnit = intervalUnitOpt
                           ByIntervalStartDate = intervalStartDateOpt
+                          ByIntervalEndDate = intervalEndDateOpt
                           Type = typ |> Option.map (fun t -> t.ToLowerInvariant()) }
 
                     let baseUrl = getBaseUrl ()
@@ -172,7 +176,7 @@ module RecurringTransactions =
         command "create" {
             description "Create a new recurring transaction"
             inputs context
-            addInputs [ nameOpt; amountOpt; scheduleTypeOpt; weekOpt; dayOfWeekOpt; dayOfMonthOpt; applyDateOpt; intervalCountOpt; intervalUnitOpt; intervalStartDateOpt; typeOpt; jsonOpt ]
+            addInputs [ nameOpt; amountOpt; scheduleTypeOpt; weekOpt; dayOfWeekOpt; dayOfMonthOpt; applyDateOpt; intervalCountOpt; intervalUnitOpt; intervalStartDateOpt; intervalEndDateOpt; typeOpt; jsonOpt ]
             setAction action
         }
 
@@ -190,6 +194,7 @@ module RecurringTransactions =
         let intervalCountOpt = optionMaybe<string> "--interval-count" |> desc "Interval count N (e.g. 2) [when schedule-type=interval]"
         let intervalUnitOpt = optionMaybe<string> "--interval-unit" |> desc "Interval unit: day, week, or month [when schedule-type=interval]"
         let intervalStartDateOpt = optionMaybe<string> "--interval-start-date" |> desc "Interval start date yyyy-MM-dd [when schedule-type=interval]"
+        let intervalEndDateOpt = optionMaybe<string> "--interval-end-date" |> desc "Interval end date yyyy-MM-dd [when schedule-type=interval]; pass an empty value to clear the end date"
         let typeOpt = optionMaybe<string> "--type" |> desc "Transaction type: bill or income"
         let jsonOpt = option<bool> "--json" |> desc "Output as JSON (includes HATEOAS links)" |> defaultValue false
 
@@ -205,6 +210,7 @@ module RecurringTransactions =
             let intervalCount = ctx.ParseResult.GetValue<string option> "--interval-count"
             let intervalUnit = ctx.ParseResult.GetValue<string option> "--interval-unit"
             let intervalStartDate = ctx.ParseResult.GetValue<string option> "--interval-start-date"
+            let intervalEndDate = ctx.ParseResult.GetValue<string option> "--interval-end-date"
             let typ = ctx.ParseResult.GetValue<string option> "--type"
             let json = ctx.ParseResult.GetValue<bool> "--json"
             async {
@@ -227,7 +233,7 @@ module RecurringTransactions =
 
                     // Build schedule fields based on the resolved schedule type.
                     // For fields not provided, fall back to the existing transaction's values.
-                    let weekOfMonthOpt, dayOfWeekOpt, dayOfMonthOpt, applyDateOpt, intervalCountOpt, intervalUnitOpt, intervalStartDateOpt =
+                    let weekOfMonthOpt, dayOfWeekOpt, dayOfMonthOpt, applyDateOpt, intervalCountOpt, intervalUnitOpt, intervalStartDateOpt, intervalEndDateOpt =
                         if resolvedScheduleType = "date" then
                             let dom =
                                 match dayOfMonth with
@@ -240,7 +246,7 @@ module RecurringTransactions =
                                 match applyDate with
                                 | Some a when not (String.IsNullOrWhiteSpace a) -> Some a
                                 | _ -> existingTransaction.ApplyDate
-                            None, None, Some dom, apply, None, None, None
+                            None, None, Some dom, apply, None, None, None, None
                         elif resolvedScheduleType = "interval" then
                             let count =
                                 match intervalCount with
@@ -257,7 +263,14 @@ module RecurringTransactions =
                                 match intervalStartDate with
                                 | Some s when not (String.IsNullOrWhiteSpace s) -> Some s
                                 | _ -> existingTransaction.ByIntervalStartDate |> Option.map (fun d -> d.ToString("yyyy-MM-dd"))
-                            None, None, None, None, Some count, unit, startDate
+                            // End date: an explicit value sets it; an empty value clears it
+                            // (re-activation); omitted preserves the stored end date.
+                            let endDate =
+                                match intervalEndDate with
+                                | Some s when not (String.IsNullOrWhiteSpace s) -> Some s
+                                | Some _ -> None
+                                | None -> existingTransaction.ByIntervalEndDate |> Option.map (fun d -> d.ToString("yyyy-MM-dd"))
+                            None, None, None, None, Some count, unit, startDate, endDate
                         else
                             let w =
                                 match week with
@@ -267,7 +280,7 @@ module RecurringTransactions =
                                 match dayOfWeek with
                                 | Some d when not (String.IsNullOrWhiteSpace d) -> d
                                 | _ -> string existingTransaction.DayOfWeek
-                            Some w, Some d, None, None, None, None, None
+                            Some w, Some d, None, None, None, None, None, None
 
                     // Interval schedules require a start date.
                     let hasStartDate = match intervalStartDateOpt with Some s when not (String.IsNullOrWhiteSpace s) -> true | _ -> false
@@ -293,6 +306,7 @@ module RecurringTransactions =
                               ByIntervalCount = intervalCountOpt
                               ByIntervalUnit = intervalUnitOpt
                               ByIntervalStartDate = intervalStartDateOpt
+                              ByIntervalEndDate = intervalEndDateOpt
                               Type =
                                 match typ with
                                 | Some t when not (String.IsNullOrWhiteSpace t) -> Some (t.ToLowerInvariant())
@@ -315,7 +329,7 @@ module RecurringTransactions =
         command "update" {
             description "Update an existing recurring transaction (accepts ID or HATEOAS link)"
             inputs context
-            addInputs [ idArg; nameOpt; amountOpt; scheduleTypeOpt; weekOpt; dayOfWeekOpt; dayOfMonthOpt; applyDateOpt; intervalCountOpt; intervalUnitOpt; intervalStartDateOpt; typeOpt; jsonOpt ]
+            addInputs [ idArg; nameOpt; amountOpt; scheduleTypeOpt; weekOpt; dayOfWeekOpt; dayOfMonthOpt; applyDateOpt; intervalCountOpt; intervalUnitOpt; intervalStartDateOpt; intervalEndDateOpt; typeOpt; jsonOpt ]
             setAction action
         }
 

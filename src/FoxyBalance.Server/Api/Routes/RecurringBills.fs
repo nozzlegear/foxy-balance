@@ -10,6 +10,7 @@ open FoxyBalance.Server.Api.Requests
 open FoxyBalance.Server.Api.Responses
 open FoxyBalance.Server.Models.RequestModels
 open FoxyBalance.Database.Interfaces
+open FoxyBalance.Server.Services
 
 module RecurringTransactions =
     let private toEditTransactionRequest (req: ApiRecurringTransactionRequest) : EditRecurringTransactionRequest =
@@ -23,6 +24,7 @@ module RecurringTransactions =
           ByIntervalCount = req.ByIntervalCount
           ByIntervalUnit = req.ByIntervalUnit
           ByIntervalStartDate = req.ByIntervalStartDate
+          ByIntervalEndDate = req.ByIntervalEndDate
           Type = req.Type }
 
     /// Humanize a Postgres constraint violation for the API error response.
@@ -87,7 +89,8 @@ module RecurringTransactions =
             task {
                 let! request = ctx.BindJsonAsync<ApiRecurringTransactionRequest>()
 
-                match EditRecurringTransactionRequest.Validate(toEditTransactionRequest request) with
+                let today = DateTimeOffset.UtcNow
+                match EditRecurringTransactionRequest.Validate(toEditTransactionRequest request) None today with
                 | Error msg -> return! ApiRouteUtils.validationError msg next ctx
                 | Ok partialTransaction ->
                     let recTxDb = ctx.RequestServices.GetRequiredService<IRecurringTransactionDatabase>()
@@ -111,14 +114,27 @@ module RecurringTransactions =
 
                 match! recTxDb.GetAsync(session.UserId, recurringTransactionId) with
                 | None -> return! ApiRouteUtils.notFound "Recurring transaction" next ctx
-                | Some _ ->
+                | Some existing ->
                     let! request = ctx.BindJsonAsync<ApiRecurringTransactionRequest>()
 
-                    match EditRecurringTransactionRequest.Validate(toEditTransactionRequest request) with
+                    let today = DateTimeOffset.UtcNow
+                    let existingEndDate = RecurringSchedule.intervalEndDate existing.Schedule
+
+                    match EditRecurringTransactionRequest.Validate(toEditTransactionRequest request) existingEndDate today with
                     | Error msg -> return! ApiRouteUtils.validationError msg next ctx
                     | Ok partialTransaction ->
                         try
                             let! updated = recTxDb.UpdateAsync(session.UserId, recurringTransactionId, partialTransaction)
+
+                            // Re-activation: if the RT was ended and this update clears or moves the
+                            // end date to the future, advance LastAppliedDate so the next due date is
+                            // the first future occurrence (missed occurrences are not backfilled).
+                            let updated =
+                                match RecurringSchedule.reactivationAdvance existing.Schedule partialTransaction.Schedule today with
+                                | Some advanceTo ->
+                                    do! recTxDb.UpdateLastAppliedDateAsync(session.UserId, recurringTransactionId, advanceTo)
+                                    { updated with LastAppliedDate = Some advanceTo }
+                                | None -> updated
 
                             let halResponse =
                                 HalBuilder.resource (ApiDtos.fromRecurringTransaction updated) (HalBuilder.recurringTransactionLinks recurringTransactionId)
@@ -151,14 +167,20 @@ module RecurringTransactions =
                 match! recTxDb.GetAsync(session.UserId, recurringTransactionId) with
                 | None -> return! ApiRouteUtils.notFound "Recurring transaction" next ctx
                 | Some t ->
-                    do! recTxDb.SetActiveAsync(session.UserId, recurringTransactionId, not t.Active)
-                    let! updated = recTxDb.GetAsync(session.UserId, recurringTransactionId)
+                    // An ended RT cannot be toggled: flipping `active` would not make it fire (the
+                    // end date governs expiry), so a "Resume" here would be a lie. Point the user at
+                    // editing the end date instead.
+                    if RecurringSchedule.isEnded t.Schedule (DateTimeOffset.UtcNow) then
+                        return! ApiRouteUtils.apiError 400 "This recurring transaction has ended. Edit its end date to re-activate it." next ctx
+                    else
+                        do! recTxDb.SetActiveAsync(session.UserId, recurringTransactionId, not t.Active)
+                        let! updated = recTxDb.GetAsync(session.UserId, recurringTransactionId)
 
-                    match updated with
-                    | Some updatedT ->
-                        let halResponse =
-                            HalBuilder.resource (ApiDtos.fromRecurringTransaction updatedT) (HalBuilder.recurringTransactionLinks recurringTransactionId)
+                        match updated with
+                        | Some updatedT ->
+                            let halResponse =
+                                HalBuilder.resource (ApiDtos.fromRecurringTransaction updatedT) (HalBuilder.recurringTransactionLinks recurringTransactionId)
 
-                        return! ApiRouteUtils.halJson halResponse next ctx
-                    | None -> return! ApiRouteUtils.notFound "Recurring transaction" next ctx
+                            return! ApiRouteUtils.halJson halResponse next ctx
+                        | None -> return! ApiRouteUtils.notFound "Recurring transaction" next ctx
             })

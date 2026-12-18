@@ -34,6 +34,7 @@ type ApiRecurringTransactionRequest =
       ByIntervalCount: string option // N (when ScheduleType = "interval")
       ByIntervalUnit: string option  // "day" | "week" | "month" (when ScheduleType = "interval")
       ByIntervalStartDate: string option // yyyy-MM-dd, required when ScheduleType = "interval"
+      ByIntervalEndDate: string option   // yyyy-MM-dd, optional inclusive end when ScheduleType = "interval"
       Type: string option }
 
 [<CLIMutable>]
@@ -86,6 +87,7 @@ type RecurringTransactionDto =
       ByIntervalCount: int option  // N (when ScheduleType = "interval")
       ByIntervalUnit: string option // "day" | "week" | "month" | null
       ByIntervalStartDate: DateTimeOffset option // when ScheduleType = "interval"
+      ByIntervalEndDate: DateTimeOffset option // inclusive end date, when ScheduleType = "interval"
       DateCreated: DateTimeOffset option  // absent in partial payloads, e.g. match suggestions
       LastAppliedDate: DateTimeOffset option
       Active: bool
@@ -152,6 +154,7 @@ type TempRecurringTransactionItemDto =
       IntervalCount: int option
       IntervalUnit: string option
       IntervalStart: string option
+      IntervalEnd: string option
       Type: string }             // "bill" | "income"
 
 // ---- HAL Wrapper Types (for deserialization) ----
