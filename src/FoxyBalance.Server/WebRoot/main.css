@@ -186,3 +186,21 @@ td .tag {
     min-width: 4.5em;
     text-align: center;
 }
+
+/* Recurring form: all schedule field groups are always rendered; hide the ones that do
+   not match the selected scheduleType (and the apply-date policy unless day is 29-31).
+   Without :has() support, show everything and let server validation guide the user. */
+@supports selector(:has(*)) {
+    form:has(select[name="scheduleType"] option[value="week"]:checked) .schedule-date,
+    form:has(select[name="scheduleType"] option[value="week"]:checked) .schedule-interval,
+    form:has(select[name="scheduleType"] option[value="date"]:checked) .schedule-week,
+    form:has(select[name="scheduleType"] option[value="date"]:checked) .schedule-interval,
+    form:has(select[name="scheduleType"] option[value="interval"]:checked) .schedule-week,
+    form:has(select[name="scheduleType"] option[value="interval"]:checked) .schedule-date {
+        display: none;
+    }
+
+    form:not(:has(select[name="dayOfMonth"] option[value="29"]:checked)):not(:has(select[name="dayOfMonth"] option[value="30"]:checked)):not(:has(select[name="dayOfMonth"] option[value="31"]:checked)) .apply-date-field {
+        display: none;
+    }
+}

@@ -206,10 +206,8 @@ module Bills =
                     ]
                     Form.SelectOption.Value viewModel.ScheduleType ]
 
-                // Week-of-month fields: only relevant (and rendered) for the "week" schedule type.
-                Form.Element.MaybeElement (
-                    if viewModel.ScheduleType = "week" then
-                        Some (Form.Element.Group [
+                // Week-of-month fields: always rendered; CSS :has() hides them unless "week" is selected.
+                Form.Element.Wrap ("schedule-week", Form.Element.Group [
                             Form.Element.SelectBox [
                                 Form.SelectOption.LabelText "Week of Month"
                                 Form.SelectOption.HtmlName "weekOfMonth"
@@ -234,68 +232,42 @@ module Bills =
                                     {| Label = "Saturday"; Value = "6"; Selected = viewModel.DayOfWeek = "6" |}
                                 ]
                                 Form.SelectOption.Value viewModel.DayOfWeek ]
-                        ])
-                    else
-                        None)
+                ])
 
-                // Calendar-date fields: only relevant (and rendered) for the "date" schedule type.
-                Form.Element.MaybeElement (
-                    if viewModel.ScheduleType = "date" then
-                        // Determine whether the chosen day may not exist in every month (29-31)
-                        // and whether the user has already chosen an apply policy.
-                        let dayOpt =
-                            match System.Int32.TryParse viewModel.DayOfMonth with
-                            | true, d -> Some d
-                            | false, _ -> None
-                        let dayIsPotentiallyInvalid =
-                            dayOpt |> Option.exists (fun d -> d >= 29)
-                        let applyNotChosen = System.String.IsNullOrEmpty viewModel.ApplyDate
+                // Calendar-date fields: always rendered; CSS :has() hides them unless "date" is selected.
+                // The "How to apply" selector is likewise always rendered but CSS-hidden unless
+                // dayOfMonth is 29-31 (server validation still requires a policy then).
+                Form.Element.Wrap ("schedule-date", Form.Element.Group [
+                    Form.Element.SelectBox [
+                        Form.SelectOption.LabelText "Day of Month"
+                        Form.SelectOption.HtmlName "dayOfMonth"
+                        Form.SelectOption.Options [
+                            for d in 1..31 do
+                                yield {| Label = string d; Value = string d; Selected = viewModel.DayOfMonth = string d |}
+                        ]
+                        Form.SelectOption.Value viewModel.DayOfMonth ]
 
-                        let dayOfMonthSelect =
-                            Form.Element.SelectBox [
-                                Form.SelectOption.LabelText "Day of Month"
-                                Form.SelectOption.HtmlName "dayOfMonth"
-                                Form.SelectOption.Options [
-                                    for d in 1..31 do
-                                        yield {| Label = string d; Value = string d; Selected = viewModel.DayOfMonth = string d |}
-                                ]
-                                Form.SelectOption.Value viewModel.DayOfMonth ]
+                    Form.Element.Wrap ("apply-date-field", Form.Element.SelectBox [
+                        Form.SelectOption.LabelText "How to apply this date"
+                        Form.SelectOption.HtmlName "applyDate"
+                        Form.SelectOption.Options [
+                            {| Label = "Choose…"; Value = ""; Selected = System.String.IsNullOrEmpty viewModel.ApplyDate |}
+                            {| Label = "Apply early (last day of the month)"; Value = "early"; Selected = viewModel.ApplyDate = "early" |}
+                            {| Label = "Apply late (1st of next month)"; Value = "late"; Selected = viewModel.ApplyDate = "late" |}
+                        ]
+                        Form.SelectOption.Value viewModel.ApplyDate ])
+                ])
 
-                        // The "How to apply" selector only appears after a re-render triggered by
-                        // submitting a potentially-invalid day without an apply policy. It stays
-                        // visible once the user has chosen a policy so they can change it.
-                        let applySelect =
-                            Form.Element.MaybeElement (
-                                if dayIsPotentiallyInvalid then
-                                    Some (
-                                        Form.Element.SelectBox [
-                                            Form.SelectOption.LabelText "How to apply this date"
-                                            Form.SelectOption.HtmlName "applyDate"
-                                            Form.SelectOption.Options [
-                                                {| Label = "Choose…"; Value = ""; Selected = applyNotChosen |}
-                                                {| Label = "Apply early (last day of the month)"; Value = "early"; Selected = viewModel.ApplyDate = "early" |}
-                                                {| Label = "Apply late (1st of next month)"; Value = "late"; Selected = viewModel.ApplyDate = "late" |}
-                                            ]
-                                            Form.SelectOption.Value viewModel.ApplyDate ]
-                                    )
-                                else
-                                    None)
-
-                        Some (Form.Element.Group [ dayOfMonthSelect; applySelect ])
-                    else
-                        None)
-
-                // Interval fields: only relevant (and rendered) for the "interval" schedule type.
-                Form.Element.MaybeElement (
-                    if viewModel.ScheduleType = "interval" then
-                        Some (Form.Element.Group [
+                // Interval fields: always rendered; CSS :has() hides them unless "interval" is selected.
+                // No Required on schedule-specific fields: hidden groups still submit, and server
+                // validation (per scheduleType) is authoritative.
+                Form.Element.Wrap ("schedule-interval", Form.Element.Group [
                             Form.Element.NumberInput [
                                 Form.Placeholder "e.g. 2"
                                 Form.LabelText "Every (count)"
                                 Form.HtmlName "byIntervalCount"
                                 Form.Min 1M
                                 Form.Step 1M
-                                Form.Required
                                 Form.Value viewModel.ByIntervalCount ]
 
                             Form.Element.SelectBox [
@@ -311,7 +283,6 @@ module Bills =
                             Form.Element.DateInput [
                                 Form.LabelText "Start date"
                                 Form.HtmlName "byIntervalStartDate"
-                                Form.Required
                                 Form.Value viewModel.ByIntervalStartDate ]
 
                             Form.Element.DateInput [
@@ -319,9 +290,7 @@ module Bills =
                                 Form.HtmlName "byIntervalEndDate"
                                 Form.HelpText "Optional. The end date is inclusive — the final occurrence may fall on this date."
                                 Form.Value viewModel.ByIntervalEndDate ]
-                        ])
-                    else
-                        None)
+                ])
 
                 match endedWarning with
                 | Some msg -> Form.Element.Raw [G.div [A._class "notification is-warning"] [G.p [] [G.str msg]]]

@@ -186,6 +186,7 @@ module Form =
         | Subtitle of string
         | Raw of G.XmlNode list
         | Group of Element list
+        | Wrap of string * Element
         | MaybeElement of Element option
         | EmptyDiv
         
@@ -446,6 +447,10 @@ module Form =
                         |> List.map (fun el -> G.div [A._class "column"] [el])
                     
                     [G.div [A._class "columns"] columns]
+                    |> next rest
+                | Wrap (className, el) :: rest ->
+                    // Wrap a single element in a div with the given class (e.g. for CSS :has() toggling).
+                    [G.div [A._class className] (mapNextChild [el] [])]
                     |> next rest
                     
             mapNextChild children []
