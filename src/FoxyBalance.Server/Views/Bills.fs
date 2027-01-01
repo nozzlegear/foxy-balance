@@ -59,6 +59,13 @@ module Bills =
         let today = System.DateTimeOffset.UtcNow
 
         Shared.pageContainer title Shared.Authenticated Shared.WrappedInSection [
+            Shared.evenlySpacedLevel [
+                Shared.LevelItem.HeadingAndTitle ("Net", Format.amountWithDollarSign model.Net)
+                Shared.LevelItem.HeadingAndTitle ("Income", Format.amountWithDollarSign model.Income)
+                Shared.LevelItem.HeadingAndTitle ("Bills", Format.amountWithDollarSign model.BillsTotal)
+                Shared.LevelItem.HeadingAndTitle ("Month", model.MonthLabel)
+            ]
+
             Shared.level [
                 Shared.LeftLevel [
                     Shared.LevelItem.Element (Shared.title title)

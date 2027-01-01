@@ -25,6 +25,9 @@ type TempRecurringTransactionDto =
       IntervalEnd : string option     // yyyy-MM-dd; inclusive end date for interval schedules
       Type : string }   // "bill" | "income"
 
+/// Totals for active recurring transactions only: income and bills (magnitudes) plus net.
+type RecurringTotals = { Net : decimal; Income : decimal; Bills : decimal }
+
 type ForecastService(
     transactionDb: ITransactionDatabase,
     recurringTransactionDb: IRecurringTransactionDatabase) =
@@ -177,6 +180,46 @@ type ForecastService(
     /// wins when both are supplied.
     /// `overrideStartingBalance` when Some replaces the DB-computed starting balance.
     /// `temporaryRecurringTransactions` are forecast-only recurring bills never persisted to DB.
+    /// Tally income/bills/net for active recurring transactions with occurrences in
+    /// [startDate, endDate] (inclusive). Real transactions are never summed — only their
+    /// (recurringTransactionId, date) pairs, via ListBookedRecurringDatesAsync, are used to
+    /// suppress occurrences already booked (same rules as BuildForecastAsync: month schedules
+    /// by calendar month, intervals by exact date or on/before LastAppliedDate).
+    member this.TotalsForRangeAsync(userId : UserId, startDate : DateTimeOffset, endDate : DateTimeOffset) : Task<RecurringTotals> =
+        task {
+            let! recs = recurringTransactionDb.ListAsync(userId, true)
+            let! booked = transactionDb.ListBookedRecurringDatesAsync(userId, startDate, endDate)
+            let bookedDates = booked |> Seq.map (fun (id, d) -> (id, d.Date)) |> Set.ofSeq
+            let bookedMonths = booked |> Seq.map (fun (id, d) -> (id, d.Year, d.Month)) |> Set.ofSeq
+            let isSuppressed (rt : RecurringTransaction) (d : DateTimeOffset) =
+                match rt.Schedule with
+                | ScheduleType.ByInterval _ ->
+                    bookedDates.Contains (rt.Id, d.Date)
+                    || (rt.LastAppliedDate |> Option.exists (fun la -> d.Date <= la.Date))
+                | _ ->
+                    bookedMonths.Contains (rt.Id, d.Year, d.Month)
+            let (income, bills) =
+                recs
+                |> Seq.collect (fun rt ->
+                    RecurringSchedule.enumerateOccurrences rt.Schedule startDate endDate
+                    |> List.filter (fun d -> not (isSuppressed rt d))
+                    |> List.map (fun _ -> rt))
+                |> Seq.fold (fun (inc, bil) rt ->
+                    match rt.Type with
+                    | RecurringTransactionType.Income -> (inc + rt.Amount, bil)
+                    | RecurringTransactionType.Bill -> (inc, bil + rt.Amount)
+                ) (0M, 0M)
+            return { Net = income - bills; Income = income; Bills = bills }
+        }
+
+    /// Current UTC calendar month totals: delegates to TotalsForRangeAsync for the 1st through
+    /// the last day of `now`'s month (defaults to UtcNow).
+    member this.CurrentMonthTotalsAsync(userId : UserId, ?now : DateTimeOffset) : Task<RecurringTotals> =
+        let now = defaultArg now DateTimeOffset.UtcNow
+        let startDate = DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero)
+        let endDate = DateTimeOffset(now.Year, now.Month, DateTime.DaysInMonth(now.Year, now.Month), 0, 0, 0, TimeSpan.Zero)
+        this.TotalsForRangeAsync(userId, startDate, endDate)
+
     member this.BuildForecastAsync(userId : UserId, startDate : DateTimeOffset, endDate : DateTimeOffset,
                                    ?now : DateTimeOffset,
                                    ?includedEventIds : Set<string>,

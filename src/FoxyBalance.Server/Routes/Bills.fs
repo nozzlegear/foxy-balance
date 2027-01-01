@@ -17,10 +17,17 @@ module Bills =
     let listBillsHandler : HttpHandler =
         RouteUtils.withSession(fun session next ctx -> task {
             let database = ctx.GetService<IRecurringTransactionDatabase>()
+            let forecastService = ctx.GetService<ForecastService>()
             let! recurringTransactions = database.ListAsync(session.UserId, false)
+            let now = DateTimeOffset.UtcNow
+            let! totals = forecastService.CurrentMonthTotalsAsync(session.UserId, now)
 
             let model : RecurringBillsListViewModel =
-                { Bills = recurringTransactions }
+                { Bills = recurringTransactions
+                  Net = totals.Net
+                  Income = totals.Income
+                  BillsTotal = totals.Bills
+                  MonthLabel = now.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) }
 
             return! (Views.listBillsPage model |> htmlView) next ctx
         })

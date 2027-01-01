@@ -25,7 +25,7 @@ let private utcDate (d: DateTimeOffset) = DateTimeOffset(d.Year, d.Month, d.Day,
 let ``listBillsPage shows Ended (wins over Paused) and hides the toggle for an ended RT`` () =
     let now = DateTimeOffset.UtcNow
     let bill = intervalBill 1L (utcDate now |> fun d -> d.AddDays(-30.0)) (Some (utcDate now |> fun d -> d.AddDays(-5.0))) false
-    let html = render (Bills.listBillsPage { Bills = [ bill ] })
+    let html = render (Bills.listBillsPage { Bills = [ bill ]; Net = 0M; Income = 0M; BillsTotal = 0M; MonthLabel = "January 2027" })
 
     Assert.Contains("Ended", html)
     Assert.DoesNotContain("Paused", html)
@@ -36,7 +36,7 @@ let ``listBillsPage shows Ended (wins over Paused) and hides the toggle for an e
 let ``listBillsPage shows Active and the toggle for a non-ended RT`` () =
     let now = DateTimeOffset.UtcNow
     let bill = intervalBill 2L (utcDate now) None true
-    let html = render (Bills.listBillsPage { Bills = [ bill ] })
+    let html = render (Bills.listBillsPage { Bills = [ bill ]; Net = 0M; Income = 0M; BillsTotal = 0M; MonthLabel = "January 2027" })
 
     Assert.Contains("Active", html)
     Assert.Contains("/recurring/2/toggle", html)

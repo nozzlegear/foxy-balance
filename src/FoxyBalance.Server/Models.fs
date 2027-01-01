@@ -536,7 +536,11 @@ module ViewModels =
             { NewTransactions = 0; ExistingTransactions = 0 }
 
     type RecurringBillsListViewModel =
-        { Bills : RecurringTransaction seq }
+        { Bills : RecurringTransaction seq
+          Net : decimal
+          Income : decimal
+          BillsTotal : decimal
+          MonthLabel : string }
 
     type EditRecurringBillViewModel =
         { Error : string option
